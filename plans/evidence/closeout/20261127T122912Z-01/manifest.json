@@ -1,0 +1,79 @@
+{
+  "record_type": "repository-verification-closeout",
+  "record_id": "CLOSEOUT-20261127T122912Z-01",
+  "run_id": "20261127T122912Z-01",
+  "created_at": "2026-11-27T12:29:12Z",
+  "working_directory": "/root/rafs",
+  "source_commit": "fbc8015f8ec1ed7d588a2e70d3704447dbd76927",
+  "pre_run_state": {
+    "porcelain": "clean",
+    "unstaged_diff": false,
+    "staged_diff": false,
+    "raw_ref": "raw/00-observed-clean-state.txt"
+  },
+  "environment": {
+    "os": "Ubuntu 22.04.5 LTS",
+    "kernel": "6.8.0-58-generic",
+    "architecture": "x86_64",
+    "git_version": "2.34.1",
+    "python_version": "3.13.3",
+    "locale_override": "C.UTF-8",
+    "raw_ref": "raw/02-environment.txt"
+  },
+  "formal_evidence": false,
+  "evidence_id": null,
+  "task_id": [],
+  "requirement_id": [],
+  "design_id": [],
+  "test_id": [],
+  "fault_id": [],
+  "case_id": [],
+  "pair_id": [],
+  "suite_discovery": {
+    "build_suite_found": false,
+    "test_suite_found": false,
+    "raw_ref": "raw/03-suite-discovery.txt"
+  },
+  "checks": [
+    "markdown-local-links-fragments-and-whitespace",
+    "committed-diff-whitespace",
+    "final-worktree-diff-whitespace",
+    "manifest-json-parse",
+    "artifact-sha256-verification"
+  ],
+  "commands_file": "commands.txt",
+  "artifact_refs": [
+    "commands.txt",
+    "raw/",
+    "report.md",
+    "known-issues.md",
+    "verify-report.md",
+    "exit-review.md",
+    "attachments.md",
+    "SHA256SUMS"
+  ],
+  "result": "documentation_checks_passed__repository_build_and_test_suites_not_found",
+  "run_valid": true,
+  "validity_scope": "Only the recorded repository discovery and documentation checks; not formal M0 evidence.",
+  "stale": false,
+  "post_run_state": {
+    "source_commit": "fbc8015f8ec1ed7d588a2e70d3704447dbd76927",
+    "tracked_documents_modified": [
+      "plans/README.md",
+      "plans/evidence/README.md"
+    ],
+    "closeout_record_added": "plans/evidence/closeout/20261127T122912Z-01/",
+    "state_raw_ref": "raw/10-final-state.txt",
+    "tracked_diff_raw_ref": "raw/11-final-tracked-diff.txt"
+  },
+  "independent_verification": {
+    "performed": false,
+    "signatures": []
+  },
+  "gate_effect": {
+    "G0": "blocked",
+    "release": "not_ready",
+    "task_statuses_changed": [],
+    "evidence_slot_statuses_changed": []
+  }
+}

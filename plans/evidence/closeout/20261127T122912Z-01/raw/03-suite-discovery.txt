@@ -1,0 +1,8 @@
+tracked_files=15
+tracked_markdown_files=15
+tracked_non_markdown_files=0
+recognized_build_manifests=0
+recognized_test_configurations=0
+tracked_executable_files=0
+suite_discovery_result=no_repository_build_or_test_suite_found
+exit_status: 0

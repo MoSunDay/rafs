@@ -1,0 +1,6 @@
+markdown_files=15
+local_links_checked=271
+fragments_checked=105
+errors=0
+markdown_check_result=PASS
+exit_status: 0

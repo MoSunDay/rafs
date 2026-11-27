@@ -1,0 +1,78 @@
+command: git rev-parse HEAD
+fbc8015f8ec1ed7d588a2e70d3704447dbd76927
+exit_status: 0
+
+command: git status --short
+ M plans/README.md
+ M plans/evidence/README.md
+?? plans/evidence/closeout/
+exit_status: 0
+
+command: git status --porcelain=v1 --untracked-files=all
+ M plans/README.md
+ M plans/evidence/README.md
+?? plans/evidence/closeout/20261127T122912Z-01/SHA256SUMS
+?? plans/evidence/closeout/20261127T122912Z-01/attachments.md
+?? plans/evidence/closeout/20261127T122912Z-01/commands.txt
+?? plans/evidence/closeout/20261127T122912Z-01/exit-review.md
+?? plans/evidence/closeout/20261127T122912Z-01/known-issues.md
+?? plans/evidence/closeout/20261127T122912Z-01/manifest.json
+?? plans/evidence/closeout/20261127T122912Z-01/raw/00-observed-clean-state.txt
+?? plans/evidence/closeout/20261127T122912Z-01/raw/01-pre-run-state.txt
+?? plans/evidence/closeout/20261127T122912Z-01/raw/02-environment.txt
+?? plans/evidence/closeout/20261127T122912Z-01/raw/03-suite-discovery.txt
+?? plans/evidence/closeout/20261127T122912Z-01/raw/04-markdown-check-pre-edit.txt
+?? plans/evidence/closeout/20261127T122912Z-01/raw/05-committed-diff-check.txt
+?? plans/evidence/closeout/20261127T122912Z-01/raw/06-markdown-check-final.txt
+?? plans/evidence/closeout/20261127T122912Z-01/raw/06b-markdown-check-final-rerun.txt
+?? plans/evidence/closeout/20261127T122912Z-01/raw/07-final-diff-check.txt
+?? plans/evidence/closeout/20261127T122912Z-01/raw/08-manifest-json-check.txt
+?? plans/evidence/closeout/20261127T122912Z-01/raw/09-sha256-check.txt
+?? plans/evidence/closeout/20261127T122912Z-01/raw/10-final-state.txt
+?? plans/evidence/closeout/20261127T122912Z-01/raw/11-final-tracked-diff.txt
+?? plans/evidence/closeout/20261127T122912Z-01/report.md
+?? plans/evidence/closeout/20261127T122912Z-01/verify-report.md
+exit_status: 0
+
+command: git diff --stat
+ plans/README.md          | 1 +
+ plans/evidence/README.md | 5 +++++
+ 2 files changed, 6 insertions(+)
+exit_status: 0
+
+command: git diff --cached --stat
+exit_status: 0
+
+command: git diff --exit-code (1 means the intentional tracked documentation diff exists)
+diff --git a/plans/README.md b/plans/README.md
+index 879abc6..ce260df 100644
+--- a/plans/README.md
++++ b/plans/README.md
+@@ -1,6 +1,7 @@
+ # RAFS 绿地规划基线
+ 
+ > **状态声明：** 本目录只是绿地规划基线。当前仅完成计划草案落盘，**不表示 G0 已通过，也不表示任何文件系统实现、验证、实测性能、恢复演练或发布已经完成**。证据条目均为待产生，文档目标、命令和验收口径均不是实测结果，计划本身不保证未来实测达标。
++> **当前闭环状态：** 发布 **not ready（未就绪）**，G0 **阻塞且未通过**；T01—T04 和 E01—E04 均未完成。仓库级文档检查只说明文档完整性，不是 M0 证据，也不改变任何任务或 Gate 状态。
+ 
+ ## 索引与执行入口
+ 
+diff --git a/plans/evidence/README.md b/plans/evidence/README.md
+index d837d73..600026e 100644
+--- a/plans/evidence/README.md
++++ b/plans/evidence/README.md
+@@ -31,6 +31,11 @@
+ 4. 附参考输入/数据 manifest、脚本/源码/依赖哈希、精确命令、测后数据校验及完整 RAFS fsck 或 ext4 e2fsck；恢复场景另附 durable oracle/readiness。校验或 oracle 失败即无性能通过结论。
+ 5. E17 必须由独立角色执行证据 verify；E23/E27 逐档附专项绝对门禁和活性矩阵，共享变化必须关联三档 stale 记录与全量重跑。
+ 
++## 非门禁仓库验证/闭环记录
++
++- [2026-11-27 当前树验证记录](closeout/20261127T122912Z-01/report.md)：记录源码提交、前后 diff 状态、环境、套件发现、精确命令、原始输出和退出状态。该树只有规划 Markdown，没有可发现的仓库构建/测试套件；附加文档完整性检查通过不表示构建、测试或 M0 通过。
++- 此类 `closeout/` 记录用于仓库核验留痕，**不属于 E01—E27，不支持 T01—T04 完成、G0 退出或发布就绪**。E01—E27 状态仍全部为待产生，正式证据仍须满足上述运行闭环、独立 verify 和签署要求。
++
+ ## 登记条目
+ 
+ ### <a id="e01"></a>E01｜T01 负载采集
+exit_status: 1
+
+command: git diff --cached --exit-code
+exit_status: 0

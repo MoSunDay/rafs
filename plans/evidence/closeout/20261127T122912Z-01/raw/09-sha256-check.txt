@@ -1,0 +1,20 @@
+command: (cd plans/evidence/closeout/20261127T122912Z-01 && sha256sum -c SHA256SUMS)
+./attachments.md: 成功
+./commands.txt: 成功
+./exit-review.md: 成功
+./known-issues.md: 成功
+./manifest.json: 成功
+./raw/00-observed-clean-state.txt: 成功
+./raw/01-pre-run-state.txt: 成功
+./raw/02-environment.txt: 成功
+./raw/03-suite-discovery.txt: 成功
+./raw/04-markdown-check-pre-edit.txt: 成功
+./raw/05-committed-diff-check.txt: 成功
+./raw/06-markdown-check-final.txt: 成功
+./raw/06b-markdown-check-final-rerun.txt: 成功
+./raw/07-final-diff-check.txt: 成功
+./raw/08-manifest-json-check.txt: 成功
+./raw/11-final-tracked-diff.txt: 成功
+./report.md: 成功
+./verify-report.md: 成功
+exit_status: 0

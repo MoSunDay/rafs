@@ -1,0 +1,7 @@
+markdown_files=20
+local_links_checked=286
+fragments_checked=105
+errors=1
+plans/evidence/closeout/20261127T122912Z-01/report.md:30: missing link target: raw/09-sha256-check.txt
+markdown_check_result=FAIL
+exit_status: 1

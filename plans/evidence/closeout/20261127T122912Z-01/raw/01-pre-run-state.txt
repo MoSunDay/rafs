@@ -1,0 +1,21 @@
+command: git rev-parse HEAD
+fbc8015f8ec1ed7d588a2e70d3704447dbd76927
+exit_status: 0
+
+command: git status --porcelain=v1 --untracked-files=all
+?? plans/evidence/closeout/.current-run-id
+exit_status: 0
+
+command: git diff --stat
+(no output)
+exit_status: 0
+
+command: git diff --quiet
+exit_status: 0
+
+command: git diff --cached --stat
+(no output)
+exit_status: 0
+
+command: git diff --cached --quiet
+exit_status: 0

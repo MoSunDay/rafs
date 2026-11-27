@@ -1,0 +1,30 @@
+provenance: captured by the outer command invocation before this run directory or its control file existed.
+command: git status --porcelain=v1 --untracked-files=all
+stdout: (empty)
+stderr: (empty)
+exit_status: 0
+
+command: git rev-parse HEAD
+stdout: fbc8015f8ec1ed7d588a2e70d3704447dbd76927
+stderr: (empty)
+exit_status: 0
+
+command: git diff --stat
+stdout: (empty)
+stderr: (empty)
+exit_status: 0
+
+command: git diff --cached --stat
+stdout: (empty)
+stderr: (empty)
+exit_status: 0
+
+command: git diff --exit-code
+stdout: (empty)
+stderr: (empty)
+exit_status: 0
+
+command: git diff --cached --exit-code
+stdout: (empty)
+stderr: (empty)
+exit_status: 0

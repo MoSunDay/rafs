@@ -1,0 +1,160 @@
+RAFS closeout commands
+Working directory: /root/rafs
+Shell: /bin/bash
+All stdout/stderr was redirected to the identified raw files; each raw command group records exit_status.
+The inline Python below is reproduced verbatim. It was run once before edits and twice after edits: the first post-edit run failed, and the rerun after the fix passed.
+
+[00/01] Commit and diff state
+git status --porcelain=v1 --untracked-files=all
+git rev-parse HEAD
+git diff --stat
+git diff --quiet
+git diff --cached --stat
+git diff --cached --quiet
+git diff --exit-code
+git diff --cached --exit-code
+
+[02] Environment (only explicit non-secret fields; no full environment dump)
+pwd
+date -u +'%Y-%m-%dT%H:%M:%SZ'
+uname -a
+git --version
+python3 --version
+cat /etc/os-release
+locale
+
+[03] Existing build/test suite discovery
+python3 - <<'PY'
+from pathlib import Path
+import subprocess
+root = Path.cwd()
+tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+non_markdown = [name for name in tracked if not name.endswith(".md")]
+manifest_names = {
+    "Makefile", "makefile", "GNUmakefile", "CMakeLists.txt", "meson.build",
+    "Cargo.toml", "go.mod", "package.json", "pyproject.toml", "tox.ini",
+    "noxfile.py", "justfile", "Justfile", "WORKSPACE", "BUILD", "BUILD.bazel",
+}
+manifests = [name for name in tracked if Path(name).name in manifest_names]
+test_configs = [name for name in tracked if Path(name).name in {
+    "pytest.ini", ".pytest.ini", "jest.config.js", "vitest.config.ts",
+    ".github", ".gitlab-ci.yml",
+}]
+executables = subprocess.check_output(["git", "ls-files", "-s"], text=True).splitlines()
+executables = [line for line in executables if line.startswith("100755 ")]
+print(f"tracked_files={len(tracked)}")
+print(f"tracked_markdown_files={len(tracked) - len(non_markdown)}")
+print(f"tracked_non_markdown_files={len(non_markdown)}")
+print(f"recognized_build_manifests={len(manifests)}")
+print(f"recognized_test_configurations={len(test_configs)}")
+print(f"tracked_executable_files={len(executables)}")
+for label, values in (("non_markdown", non_markdown), ("manifests", manifests),
+                      ("test_configs", test_configs), ("executables", executables)):
+    for value in values:
+        print(f"{label}: {value}")
+print("suite_discovery_result=no_repository_build_or_test_suite_found")
+PY
+
+[04/06/06b] Markdown local links/fragments, UTF-8, final newline, trailing whitespace
+# 04 was pre-edit; 06 was final attempt 1 (exit 1); 06b was the rerun after fixing the premature raw/09 link.
+python3 - <<'PY'
+from pathlib import Path
+from urllib.parse import unquote, urldefrag, urlsplit
+import re
+import sys
+
+root = Path.cwd()
+files = sorted((root / "plans").rglob("*.md"))
+errors = []
+links_checked = 0
+fragments_checked = 0
+anchor_cache = {}
+
+def anchors(path):
+    if path in anchor_cache:
+        return anchor_cache[path]
+    text = path.read_text(encoding="utf-8")
+    values = set(re.findall(r'(?:id|name)=["\']([^"\']+)["\']', text))
+    counts = {}
+    for match in re.finditer(r'^ {0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$', text, re.M):
+        heading = re.sub(r'<[^>]+>', '', match.group(1)).strip().lower()
+        slug = re.sub(r'[^\w\- ]', '', heading, flags=re.UNICODE).replace(' ', '-')
+        suffix = counts.get(slug, 0)
+        counts[slug] = suffix + 1
+        values.add(slug if suffix == 0 else f"{slug}-{suffix}")
+    anchor_cache[path] = values
+    return values
+
+for path in files:
+    relative = path.relative_to(root)
+    data = path.read_bytes()
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        errors.append(f"{relative}: invalid UTF-8: {exc}")
+        continue
+    if data and not data.endswith(b"\n"):
+        errors.append(f"{relative}: missing final newline")
+    for number, line in enumerate(data.splitlines(), 1):
+        if line.rstrip(b" \t") != line:
+            errors.append(f"{relative}:{number}: trailing whitespace")
+    for match in re.finditer(r'!?\[[^\]]*\]\(([^)]+)\)', text):
+        raw_target = match.group(1).strip()
+        if raw_target.startswith('<') and '>' in raw_target:
+            raw_target = raw_target[1:raw_target.index('>')]
+        else:
+            raw_target = raw_target.split()[0]
+        if urlsplit(raw_target).scheme or raw_target.startswith('//'):
+            continue
+        links_checked += 1
+        target, fragment = urldefrag(raw_target)
+        destination = path if not target else (path.parent / unquote(target)).resolve()
+        if not destination.exists():
+            line = text.count('\n', 0, match.start()) + 1
+            errors.append(f"{relative}:{line}: missing link target: {raw_target}")
+            continue
+        if fragment and destination.is_file() and destination.suffix == '.md':
+            fragments_checked += 1
+            if unquote(fragment) not in anchors(destination):
+                line = text.count('\n', 0, match.start()) + 1
+                errors.append(f"{relative}:{line}: missing fragment: {raw_target}")
+
+print(f"markdown_files={len(files)}")
+print(f"local_links_checked={links_checked}")
+print(f"fragments_checked={fragments_checked}")
+print(f"errors={len(errors)}")
+for error in errors:
+    print(error)
+print("markdown_check_result=" + ("PASS" if not errors else "FAIL"))
+sys.exit(1 if errors else 0)
+PY
+
+[05] Whitespace check for the complete committed documentation patch
+empty_tree="$(git mktree </dev/null)"
+git diff --check "$empty_tree" HEAD
+# The resolved empty tree was 4b825dc642cb6eb9a060e54bf8d69288fbee4904.
+
+[07] Final tracked-diff whitespace check
+git diff --check
+
+[08] Machine-readable manifest syntax
+python3 -m json.tool plans/evidence/closeout/20261127T122912Z-01/manifest.json >/dev/null
+
+[11] Full tracked documentation diff
+git diff -- plans/README.md plans/evidence/README.md
+
+[SHA256SUMS] Integrity index; closing logs 09/10 and the index itself are excluded
+cd plans/evidence/closeout/20261127T122912Z-01
+find . -type f ! -name SHA256SUMS ! -path './raw/09-sha256-check.txt' ! -path './raw/10-final-state.txt' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+
+[09] Integrity verification, run from the repository root as a subshell
+(cd plans/evidence/closeout/20261127T122912Z-01 && sha256sum -c SHA256SUMS)
+
+[10] Final state, after all record files including closing logs exist
+git rev-parse HEAD
+git status --short
+git status --porcelain=v1 --untracked-files=all
+git diff --stat
+git diff --cached --stat
+git diff --exit-code
+git diff --cached --exit-code

@@ -1,0 +1,2 @@
+command: python3 -m json.tool plans/evidence/closeout/20261127T122912Z-01/manifest.json >/dev/null
+exit_status: 0
