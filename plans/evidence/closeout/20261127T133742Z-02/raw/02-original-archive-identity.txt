@@ -1,0 +1,43 @@
+Original archive identity and pre-correction comparison.
+tested_snapshot=fbc8015f8ec1ed7d588a2e70d3704447dbd76927
+correction_base=0744e726be79239923d279cfbb73f206a0ff241d
+original_archive_path=plans/evidence/closeout/20261127T122912Z-01
+$ git log -1 --format=%H -- plans/evidence/closeout/20261127T122912Z-01
+0744e726be79239923d279cfbb73f206a0ff241d
+exit_status=0
+
+$ find plans/evidence/closeout/20261127T122912Z-01 -type f -print | LC_ALL=C sort
+plans/evidence/closeout/20261127T122912Z-01/SHA256SUMS
+plans/evidence/closeout/20261127T122912Z-01/attachments.md
+plans/evidence/closeout/20261127T122912Z-01/commands.txt
+plans/evidence/closeout/20261127T122912Z-01/exit-review.md
+plans/evidence/closeout/20261127T122912Z-01/known-issues.md
+plans/evidence/closeout/20261127T122912Z-01/manifest.json
+plans/evidence/closeout/20261127T122912Z-01/raw/00-observed-clean-state.txt
+plans/evidence/closeout/20261127T122912Z-01/raw/01-pre-run-state.txt
+plans/evidence/closeout/20261127T122912Z-01/raw/02-environment.txt
+plans/evidence/closeout/20261127T122912Z-01/raw/03-suite-discovery.txt
+plans/evidence/closeout/20261127T122912Z-01/raw/04-markdown-check-pre-edit.txt
+plans/evidence/closeout/20261127T122912Z-01/raw/05-committed-diff-check.txt
+plans/evidence/closeout/20261127T122912Z-01/raw/06-markdown-check-final.txt
+plans/evidence/closeout/20261127T122912Z-01/raw/06b-markdown-check-final-rerun.txt
+plans/evidence/closeout/20261127T122912Z-01/raw/07-final-diff-check.txt
+plans/evidence/closeout/20261127T122912Z-01/raw/08-manifest-json-check.txt
+plans/evidence/closeout/20261127T122912Z-01/raw/09-sha256-check.txt
+plans/evidence/closeout/20261127T122912Z-01/raw/10-final-state.txt
+plans/evidence/closeout/20261127T122912Z-01/raw/11-final-tracked-diff.txt
+plans/evidence/closeout/20261127T122912Z-01/report.md
+plans/evidence/closeout/20261127T122912Z-01/verify-report.md
+exit_status=0
+original_count=21
+count_exit_status=0
+base_original_count=21
+
+$ git status --porcelain=v1 --untracked-files=all -- plans/evidence/closeout/20261127T122912Z-01
+
+exit_status=0
+
+$ git diff --exit-code 0744e726be79239923d279cfbb73f206a0ff241d -- plans/evidence/closeout/20261127T122912Z-01
+
+exit_status=0
+original_matches_base=true

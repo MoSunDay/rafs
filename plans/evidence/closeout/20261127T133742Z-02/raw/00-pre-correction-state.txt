@@ -1,0 +1,27 @@
+Pre-correction state captured in shell variables before creating the correction record tree.
+working_directory=/root/rafs
+$ git rev-parse HEAD
+0744e726be79239923d279cfbb73f206a0ff241d
+exit_status=0
+
+$ git status --porcelain=v1 --untracked-files=all
+
+exit_status=0
+
+$ git diff --stat
+
+exit_status=0
+
+$ git diff --cached --stat
+
+exit_status=0
+
+$ git diff --exit-code
+
+exit_status=0
+
+$ git diff --cached --exit-code
+
+exit_status=0
+
+clean_state_observed=true

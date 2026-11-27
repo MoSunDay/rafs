@@ -1,0 +1,42 @@
+state_scope=PRE-COMMIT; correction commit has not been created
+pending_correction_diff=expected_and_not_an_overall_failure
+HEAD=0744e726be79239923d279cfbb73f206a0ff241d
+head_exit_status=0
+M  plans/evidence/README.md
+A  plans/evidence/closeout/20261127T133742Z-02/SHA256SUMS
+A  plans/evidence/closeout/20261127T133742Z-02/attachments.md
+A  plans/evidence/closeout/20261127T133742Z-02/commands.txt
+A  plans/evidence/closeout/20261127T133742Z-02/exit-review.md
+A  plans/evidence/closeout/20261127T133742Z-02/known-issues.md
+A  plans/evidence/closeout/20261127T133742Z-02/manifest.json
+A  plans/evidence/closeout/20261127T133742Z-02/raw/00-pre-correction-state.txt
+A  plans/evidence/closeout/20261127T133742Z-02/raw/01-environment.txt
+A  plans/evidence/closeout/20261127T133742Z-02/raw/02-original-archive-identity.txt
+A  plans/evidence/closeout/20261127T133742Z-02/raw/03-markdown-check-final.txt
+AM plans/evidence/closeout/20261127T133742Z-02/raw/05-final-verification.txt
+AM plans/evidence/closeout/20261127T133742Z-02/raw/06-static-review.txt
+AM plans/evidence/closeout/20261127T133742Z-02/raw/07-final-state.txt
+A  plans/evidence/closeout/20261127T133742Z-02/report.md
+A  plans/evidence/closeout/20261127T133742Z-02/verify-report.md
+porcelain_exit_status=0
+ plans/evidence/README.md                           |   5 +-
+ .../closeout/20261127T133742Z-02/SHA256SUMS        |  33 ++
+ .../closeout/20261127T133742Z-02/attachments.md    |  33 ++
+ .../closeout/20261127T133742Z-02/commands.txt      | 331 +++++++++++++++++++++
+ .../closeout/20261127T133742Z-02/exit-review.md    |  20 ++
+ .../closeout/20261127T133742Z-02/known-issues.md   |   8 +
+ .../closeout/20261127T133742Z-02/manifest.json     | 150 ++++++++++
+ .../raw/00-pre-correction-state.txt                |  27 ++
+ .../20261127T133742Z-02/raw/01-environment.txt     |  54 ++++
+ .../raw/02-original-archive-identity.txt           |  43 +++
+ .../raw/03-markdown-check-final.txt                |   6 +
+ .../raw/05-final-verification.txt                  |   3 +
+ .../20261127T133742Z-02/raw/06-static-review.txt   |   2 +
+ .../20261127T133742Z-02/raw/07-final-state.txt     |   2 +
+ .../closeout/20261127T133742Z-02/report.md         |  39 +++
+ .../closeout/20261127T133742Z-02/verify-report.md  |  25 ++
+ 16 files changed, 779 insertions(+), 2 deletions(-)
+staged_diff_stat_exit_status=0
+original_archive_diff_exit_status=0
+staged_git_whitespace_exit_status=0
+exit_status=0

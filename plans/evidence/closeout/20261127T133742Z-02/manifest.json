@@ -1,0 +1,150 @@
+{
+  "record_type": "repository-verification-closeout-correction",
+  "record_id": "CLOSEOUT-20261127T133742Z-02",
+  "run_id": "20261127T133742Z-02",
+  "created_at": "2026-11-27T13:37:42Z",
+  "working_directory": "/root/rafs",
+  "correction_of": "20261127T122912Z-01",
+  "original_record": {
+    "report": "plans/evidence/closeout/20261127T122912Z-01/report.md",
+    "archive_path": "plans/evidence/closeout/20261127T122912Z-01",
+    "archive_commit": "0744e726be79239923d279cfbb73f206a0ff241d"
+  },
+  "tested_snapshot": "fbc8015f8ec1ed7d588a2e70d3704447dbd76927",
+  "correction_base": "0744e726be79239923d279cfbb73f206a0ff241d",
+  "correction_commit": null,
+  "correction_commit_note": "Unknown and deliberately not embedded. The Git commit introducing this record is the outer anchor and cannot contain its own hash.",
+  "scope": "C01-C06 documentation, hash, and exact-path closure only",
+  "pre_correction_state": {
+    "head": "0744e726be79239923d279cfbb73f206a0ff241d",
+    "porcelain": "clean",
+    "unstaged_diff": false,
+    "staged_diff": false,
+    "raw_ref": "raw/00-pre-correction-state.txt"
+  },
+  "environment": {
+    "explicit_non_secret_fields_only": true,
+    "raw_ref": "raw/01-environment.txt"
+  },
+  "original_archive": {
+    "file_count": 21,
+    "byte_identical_to_correction_base_at_capture": true,
+    "raw_ref": "raw/02-original-archive-identity.txt"
+  },
+  "formal_evidence": false,
+  "evidence_id": null,
+  "task_id": [],
+  "requirement_id": [],
+  "design_id": [],
+  "test_id": [],
+  "fault_id": [],
+  "case_id": [],
+  "pair_id": [],
+  "product_verification": {
+    "build_executed": false,
+    "build_status": "not_executed",
+    "build_passed": null,
+    "tests_executed": false,
+    "tests_status": "not_executed",
+    "tests_passed": null,
+    "status_note": "not executed, therefore no pass claim",
+    "m0_evidence": false
+  },
+  "task_and_gate_state": {
+    "E01_E27": "unchanged_not_advanced",
+    "T_and_Gates": "unchanged",
+    "G0": "blocked",
+    "release": "not_ready"
+  },
+  "independence": {
+    "formal_independent_qa_verify": false,
+    "real_person_signatures": false,
+    "nonexecutor_static_review_mode": "nonexecutor_static_only_nonformal",
+    "nonexecutor_static_review_raw_ref": "raw/06-static-review.txt"
+  },
+  "errata": [
+    "Original unqualified artifact integrity/report wording was overbroad: its SHA256SUMS covered only 18/21 original files and omitted the original SHA256SUMS, raw/09-sha256-check.txt, and raw/10-final-state.txt.",
+    "The original final Markdown checking sequence cannot independently prove that the final report and every final link target were all present and frozen before its last check.",
+    "Tested-snapshot conclusions apply only to fbc8015f8ec1ed7d588a2e70d3704447dbd76927 and must not be applied to 0744e726be79239923d279cfbb73f206a0ff241d or later commits."
+  ],
+  "checks": {
+    "final_markdown": {
+      "status": "passed",
+      "result": "PASS",
+      "raw_ref": "raw/03-markdown-check-final.txt"
+    },
+    "outer_index_generation": {
+      "status": "generated_and_verified",
+      "entries": 33
+    },
+    "final_verification": {
+      "status": "passed",
+      "raw_ref": "raw/05-final-verification.txt"
+    },
+    "nonexecutor_static_review": {
+      "status": "completed",
+      "mode": "nonexecutor_static_only_nonformal",
+      "raw_ref": "raw/06-static-review.txt"
+    },
+    "pre_commit_closing_state": {
+      "status": "captured",
+      "scope": "PRE-COMMIT",
+      "raw_ref": "raw/07-final-state.txt"
+    }
+  },
+  "integrity": {
+    "path_style": "repository_root_relative",
+    "status": "generated_and_verified",
+    "expected": 33,
+    "covered_count_design": {
+      "readme": 1,
+      "original_archive": 21,
+      "new_record": 11
+    },
+    "original_count": 21,
+    "new_record_file_count": 15,
+    "new_record_top_level_file_count": 8,
+    "new_record_raw_file_count": 7,
+    "exclusion_count": 4,
+    "covered_new_count": 11,
+    "original_newly_covered": [
+      "plans/evidence/closeout/20261127T122912Z-01/SHA256SUMS",
+      "plans/evidence/closeout/20261127T122912Z-01/raw/09-sha256-check.txt",
+      "plans/evidence/closeout/20261127T122912Z-01/raw/10-final-state.txt"
+    ],
+    "exclusions": [
+      "plans/evidence/closeout/20261127T133742Z-02/SHA256SUMS",
+      "plans/evidence/closeout/20261127T133742Z-02/raw/05-final-verification.txt",
+      "plans/evidence/closeout/20261127T133742Z-02/raw/06-static-review.txt",
+      "plans/evidence/closeout/20261127T133742Z-02/raw/07-final-state.txt"
+    ],
+    "post_index_tail_identity": "outer correction Git commit only",
+    "signed_root_manifest": false,
+    "independent_formal_verify": false
+  },
+  "commands_file": "commands.txt",
+  "artifact_refs": [
+    "SHA256SUMS",
+    "attachments.md",
+    "commands.txt",
+    "exit-review.md",
+    "known-issues.md",
+    "manifest.json",
+    "report.md",
+    "verify-report.md",
+    "raw/00-pre-correction-state.txt",
+    "raw/01-environment.txt",
+    "raw/02-original-archive-identity.txt",
+    "raw/03-markdown-check-final.txt",
+    "raw/05-final-verification.txt",
+    "raw/06-static-review.txt",
+    "raw/07-final-state.txt"
+  ],
+  "result": "documentation_and_hash_closure_passed__product_build_and_tests_not_executed",
+  "run_valid": true,
+  "validity_scope": "Documented final documentation/hash/path checks only; no product build/test, M0, formal Gate, or independent QA/verify validity.",
+  "stale": false,
+  "parent_retention_rule": "Retain and freeze only after raw03/raw05/raw06/raw07 satisfy all documented success conditions; any correction requires a full rerun from raw03.",
+  "freeze_rule": "All final documentation/status edits precede raw03. After final successful raw03 no covered file may be manually changed. After index generation no covered file, including raw00-03, may change without a full rerun; only excluded raw05/raw06/raw07 post-index logs may then be written.",
+  "commit_boundary": "raw07 is PRE-COMMIT. Final restage/commit and post-commit clean checks are console-only outer evidence; the new commit hash and postcommit logs are deliberately absent from the commit containing this record."
+}

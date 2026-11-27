@@ -1,0 +1,331 @@
+RAFS closeout correction commands (C03-C06; executed by parent)
+Working directory: /root/rafs (repository root)
+Shell: /bin/bash
+Run phases in order and stop on failure except where an expected correction diff is explicitly described. A placeholder is not a result.
+All final documentation/status edits occur before raw03. After final successful raw03, do not manually change any covered Markdown, JSON, commands, or other covered file.
+After index generation, NO covered file (including raw00-03) may change without rerunning the complete workflow from raw03. Only excluded raw05/raw06/raw07 logs may then be written.
+The copied original Markdown checker runs only after every link target, including the raw03/raw05/raw06/raw07 placeholders, exists; it covers the final report and all final links and appends exit_status to raw03.
+
+Coverage is fixed by repository-root-relative path tuples: README=1, original=21, new=15, exclusions=4, covered_new=11, total=33.
+The only exclusions (identity supplied solely by the outer correction Git commit) are:
+  plans/evidence/closeout/20261127T133742Z-02/SHA256SUMS (self)
+  plans/evidence/closeout/20261127T133742Z-02/raw/05-final-verification.txt (post-index)
+  plans/evidence/closeout/20261127T133742Z-02/raw/06-static-review.txt (post-index)
+  plans/evidence/closeout/20261127T133742Z-02/raw/07-final-state.txt (post-index)
+No other exclusion is permitted; the outer Git commit is the sole tail identity boundary. This is not a signed root manifest or formal independent verification.
+Required original paths include its SHA256SUMS, raw/09-sha256-check.txt, and raw/10-final-state.txt.
+
+[03] Final Markdown local-link/fragment/UTF-8/final-newline/trailing-whitespace check
+python3 - <<'PY' > plans/evidence/closeout/20261127T133742Z-02/raw/03-markdown-check-final.txt 2>&1
+from pathlib import Path
+from urllib.parse import unquote, urldefrag, urlsplit
+import re
+import sys
+
+root = Path.cwd()
+files = sorted((root / "plans").rglob("*.md"))
+errors = []
+links_checked = 0
+fragments_checked = 0
+anchor_cache = {}
+
+def anchors(path):
+    if path in anchor_cache:
+        return anchor_cache[path]
+    text = path.read_text(encoding="utf-8")
+    values = set(re.findall(r'(?:id|name)=["\']([^"\']+)["\']', text))
+    counts = {}
+    for match in re.finditer(r'^ {0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$', text, re.M):
+        heading = re.sub(r'<[^>]+>', '', match.group(1)).strip().lower()
+        slug = re.sub(r'[^\w\- ]', '', heading, flags=re.UNICODE).replace(' ', '-')
+        suffix = counts.get(slug, 0)
+        counts[slug] = suffix + 1
+        values.add(slug if suffix == 0 else f"{slug}-{suffix}")
+    anchor_cache[path] = values
+    return values
+
+for path in files:
+    relative = path.relative_to(root)
+    data = path.read_bytes()
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        errors.append(f"{relative}: invalid UTF-8: {exc}")
+        continue
+    if data and not data.endswith(b"\n"):
+        errors.append(f"{relative}: missing final newline")
+    for number, line in enumerate(data.splitlines(), 1):
+        if line.rstrip(b" \t") != line:
+            errors.append(f"{relative}:{number}: trailing whitespace")
+    for match in re.finditer(r'!?\[[^\]]*\]\(([^)]+)\)', text):
+        raw_target = match.group(1).strip()
+        if raw_target.startswith('<') and '>' in raw_target:
+            raw_target = raw_target[1:raw_target.index('>')]
+        else:
+            raw_target = raw_target.split()[0]
+        if urlsplit(raw_target).scheme or raw_target.startswith('//'):
+            continue
+        links_checked += 1
+        target, fragment = urldefrag(raw_target)
+        destination = path if not target else (path.parent / unquote(target)).resolve()
+        if not destination.exists():
+            line = text.count('\n', 0, match.start()) + 1
+            errors.append(f"{relative}:{line}: missing link target: {raw_target}")
+            continue
+        if fragment and destination.is_file() and destination.suffix == '.md':
+            fragments_checked += 1
+            if unquote(fragment) not in anchors(destination):
+                line = text.count('\n', 0, match.start()) + 1
+                errors.append(f"{relative}:{line}: missing fragment: {raw_target}")
+
+print(f"markdown_files={len(files)}")
+print(f"local_links_checked={links_checked}")
+print(f"fragments_checked={fragments_checked}")
+print(f"errors={len(errors)}")
+for error in errors:
+    print(error)
+print("markdown_check_result=" + ("PASS" if not errors else "FAIL"))
+sys.exit(1 if errors else 0)
+PY
+markdown_status=$?
+printf 'exit_status=%s\n' "$markdown_status" >> plans/evidence/closeout/20261127T133742Z-02/raw/03-markdown-check-final.txt
+# Continue only when markdown_status=0.
+
+[SHA256SUMS] Fail-closed deterministic outer index generation
+python3 - <<'PY'
+from hashlib import sha256
+from pathlib import Path
+
+ROOT = Path.cwd()
+README = "plans/evidence/README.md"
+ORIGINAL = (
+    "plans/evidence/closeout/20261127T122912Z-01/SHA256SUMS", "plans/evidence/closeout/20261127T122912Z-01/attachments.md",
+    "plans/evidence/closeout/20261127T122912Z-01/commands.txt", "plans/evidence/closeout/20261127T122912Z-01/exit-review.md",
+    "plans/evidence/closeout/20261127T122912Z-01/known-issues.md", "plans/evidence/closeout/20261127T122912Z-01/manifest.json",
+    "plans/evidence/closeout/20261127T122912Z-01/raw/00-observed-clean-state.txt", "plans/evidence/closeout/20261127T122912Z-01/raw/01-pre-run-state.txt",
+    "plans/evidence/closeout/20261127T122912Z-01/raw/02-environment.txt", "plans/evidence/closeout/20261127T122912Z-01/raw/03-suite-discovery.txt",
+    "plans/evidence/closeout/20261127T122912Z-01/raw/04-markdown-check-pre-edit.txt", "plans/evidence/closeout/20261127T122912Z-01/raw/05-committed-diff-check.txt",
+    "plans/evidence/closeout/20261127T122912Z-01/raw/06-markdown-check-final.txt", "plans/evidence/closeout/20261127T122912Z-01/raw/06b-markdown-check-final-rerun.txt",
+    "plans/evidence/closeout/20261127T122912Z-01/raw/07-final-diff-check.txt", "plans/evidence/closeout/20261127T122912Z-01/raw/08-manifest-json-check.txt",
+    "plans/evidence/closeout/20261127T122912Z-01/raw/09-sha256-check.txt", "plans/evidence/closeout/20261127T122912Z-01/raw/10-final-state.txt",
+    "plans/evidence/closeout/20261127T122912Z-01/raw/11-final-tracked-diff.txt", "plans/evidence/closeout/20261127T122912Z-01/report.md",
+    "plans/evidence/closeout/20261127T122912Z-01/verify-report.md",
+)
+NEW = (
+    "plans/evidence/closeout/20261127T133742Z-02/SHA256SUMS", "plans/evidence/closeout/20261127T133742Z-02/attachments.md",
+    "plans/evidence/closeout/20261127T133742Z-02/commands.txt", "plans/evidence/closeout/20261127T133742Z-02/exit-review.md",
+    "plans/evidence/closeout/20261127T133742Z-02/known-issues.md", "plans/evidence/closeout/20261127T133742Z-02/manifest.json",
+    "plans/evidence/closeout/20261127T133742Z-02/report.md", "plans/evidence/closeout/20261127T133742Z-02/verify-report.md",
+    "plans/evidence/closeout/20261127T133742Z-02/raw/00-pre-correction-state.txt", "plans/evidence/closeout/20261127T133742Z-02/raw/01-environment.txt",
+    "plans/evidence/closeout/20261127T133742Z-02/raw/02-original-archive-identity.txt", "plans/evidence/closeout/20261127T133742Z-02/raw/03-markdown-check-final.txt",
+    "plans/evidence/closeout/20261127T133742Z-02/raw/05-final-verification.txt", "plans/evidence/closeout/20261127T133742Z-02/raw/06-static-review.txt",
+    "plans/evidence/closeout/20261127T133742Z-02/raw/07-final-state.txt",
+)
+EXCLUSIONS = (
+    "plans/evidence/closeout/20261127T133742Z-02/SHA256SUMS", "plans/evidence/closeout/20261127T133742Z-02/raw/05-final-verification.txt",
+    "plans/evidence/closeout/20261127T133742Z-02/raw/06-static-review.txt", "plans/evidence/closeout/20261127T133742Z-02/raw/07-final-state.txt",
+)
+REQUIRED = {ORIGINAL[0], ORIGINAL[16], ORIGINAL[17]}
+original_live = {p.relative_to(ROOT).as_posix() for p in (ROOT / "plans/evidence/closeout/20261127T122912Z-01").rglob("*") if p.is_file()}
+new_live = {p.relative_to(ROOT).as_posix() for p in (ROOT / "plans/evidence/closeout/20261127T133742Z-02").rglob("*") if p.is_file()}
+covered_new = frozenset(NEW) - frozenset(EXCLUSIONS)
+expected = frozenset((README,)) | frozenset(ORIGINAL) | covered_new
+errors = []
+for label, declared, actual in (("original", ORIGINAL, original_live), ("new", NEW, new_live)):
+    missing = sorted(frozenset(declared) - actual)
+    unexpected = sorted(actual - frozenset(declared))
+    print(f"{label}_live_count={len(actual)} {label}_missing={missing} {label}_unexpected={unexpected}")
+    errors += [f"{label}_missing: {p}" for p in missing] + [f"{label}_unexpected: {p}" for p in unexpected]
+counts = {"original": len(ORIGINAL), "new": len(NEW), "exclusions": len(EXCLUSIONS), "covered_new": len(covered_new), "total": len(expected)}
+required_counts = {"original": 21, "new": 15, "exclusions": 4, "covered_new": 11, "total": 33}
+print(f"counts={counts}")
+for key, required_count in required_counts.items():
+    if counts[key] != required_count:
+        errors.append(f"{key}_count={counts[key]} != {required_count}")
+if len(set(ORIGINAL)) != len(ORIGINAL) or len(set(NEW)) != len(NEW):
+    errors.append("duplicate declared path")
+if not frozenset(EXCLUSIONS) <= frozenset(NEW) or not REQUIRED <= expected:
+    errors.append("invalid exclusions or required original coverage")
+if errors:
+    print("\n".join(errors)); print("generation_result=FAIL"); raise SystemExit(1)
+lines = [f"{sha256((ROOT / name).read_bytes()).hexdigest()}  {name}\n" for name in sorted(expected)]
+(ROOT / NEW[0]).write_bytes("".join(lines).encode("utf-8"))
+print("generation_result=PASS index_entries=33")
+PY
+index_status=$?
+printf 'index_generation_exit_status=%s\n' "$index_status"
+# On failure, preserve the terminal diagnostic/status, do not create a substitute log, correct the cause, and rerun from raw03. None is expected.
+# Continue only when index_status=0. No covered file may change after successful generation.
+
+[05] Post-index final verification; excluded log and intermediate staging only
+(
+  status=0
+  printf '%s\n' 'staging_scope=intermediate; final restage occurs after raw05/raw06/raw07'
+  python3 - <<'PY'
+from pathlib import Path
+import sys
+lines = Path("plans/evidence/closeout/20261127T133742Z-02/raw/03-markdown-check-final.txt").read_text(encoding="utf-8").splitlines()
+ok = "markdown_check_result=PASS" in lines and bool(lines) and lines[-1] == "exit_status=0"
+print(f"raw03_markdown_pass_and_final_exit_zero={str(ok).lower()}")
+sys.exit(0 if ok else 1)
+PY
+  rc=$?; printf 'raw03_gate_exit_status=%s\n' "$rc"; [ "$rc" -eq 0 ] || status="$rc"
+  git add -- plans/evidence/README.md plans/evidence/closeout/20261127T133742Z-02
+  rc=$?; printf 'intermediate_git_add_exit_status=%s\n' "$rc"; [ "$rc" -eq 0 ] || status="$rc"
+  sha256sum -c plans/evidence/closeout/20261127T133742Z-02/SHA256SUMS
+  rc=$?; printf 'sha256sum_exit_status=%s\n' "$rc"; [ "$rc" -eq 0 ] || status="$rc"
+  python3 - <<'PY'
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path.cwd()
+README = "plans/evidence/README.md"
+ORIGINAL = (
+    "plans/evidence/closeout/20261127T122912Z-01/SHA256SUMS", "plans/evidence/closeout/20261127T122912Z-01/attachments.md",
+    "plans/evidence/closeout/20261127T122912Z-01/commands.txt", "plans/evidence/closeout/20261127T122912Z-01/exit-review.md",
+    "plans/evidence/closeout/20261127T122912Z-01/known-issues.md", "plans/evidence/closeout/20261127T122912Z-01/manifest.json",
+    "plans/evidence/closeout/20261127T122912Z-01/raw/00-observed-clean-state.txt", "plans/evidence/closeout/20261127T122912Z-01/raw/01-pre-run-state.txt",
+    "plans/evidence/closeout/20261127T122912Z-01/raw/02-environment.txt", "plans/evidence/closeout/20261127T122912Z-01/raw/03-suite-discovery.txt",
+    "plans/evidence/closeout/20261127T122912Z-01/raw/04-markdown-check-pre-edit.txt", "plans/evidence/closeout/20261127T122912Z-01/raw/05-committed-diff-check.txt",
+    "plans/evidence/closeout/20261127T122912Z-01/raw/06-markdown-check-final.txt", "plans/evidence/closeout/20261127T122912Z-01/raw/06b-markdown-check-final-rerun.txt",
+    "plans/evidence/closeout/20261127T122912Z-01/raw/07-final-diff-check.txt", "plans/evidence/closeout/20261127T122912Z-01/raw/08-manifest-json-check.txt",
+    "plans/evidence/closeout/20261127T122912Z-01/raw/09-sha256-check.txt", "plans/evidence/closeout/20261127T122912Z-01/raw/10-final-state.txt",
+    "plans/evidence/closeout/20261127T122912Z-01/raw/11-final-tracked-diff.txt", "plans/evidence/closeout/20261127T122912Z-01/report.md",
+    "plans/evidence/closeout/20261127T122912Z-01/verify-report.md",
+)
+NEW = (
+    "plans/evidence/closeout/20261127T133742Z-02/SHA256SUMS", "plans/evidence/closeout/20261127T133742Z-02/attachments.md",
+    "plans/evidence/closeout/20261127T133742Z-02/commands.txt", "plans/evidence/closeout/20261127T133742Z-02/exit-review.md",
+    "plans/evidence/closeout/20261127T133742Z-02/known-issues.md", "plans/evidence/closeout/20261127T133742Z-02/manifest.json",
+    "plans/evidence/closeout/20261127T133742Z-02/report.md", "plans/evidence/closeout/20261127T133742Z-02/verify-report.md",
+    "plans/evidence/closeout/20261127T133742Z-02/raw/00-pre-correction-state.txt", "plans/evidence/closeout/20261127T133742Z-02/raw/01-environment.txt",
+    "plans/evidence/closeout/20261127T133742Z-02/raw/02-original-archive-identity.txt", "plans/evidence/closeout/20261127T133742Z-02/raw/03-markdown-check-final.txt",
+    "plans/evidence/closeout/20261127T133742Z-02/raw/05-final-verification.txt", "plans/evidence/closeout/20261127T133742Z-02/raw/06-static-review.txt",
+    "plans/evidence/closeout/20261127T133742Z-02/raw/07-final-state.txt",
+)
+EXCLUSIONS = (
+    "plans/evidence/closeout/20261127T133742Z-02/SHA256SUMS", "plans/evidence/closeout/20261127T133742Z-02/raw/05-final-verification.txt",
+    "plans/evidence/closeout/20261127T133742Z-02/raw/06-static-review.txt", "plans/evidence/closeout/20261127T133742Z-02/raw/07-final-state.txt",
+)
+REQUIRED = {ORIGINAL[0], ORIGINAL[16], ORIGINAL[17]}
+original_live = {p.relative_to(ROOT).as_posix() for p in (ROOT / "plans/evidence/closeout/20261127T122912Z-01").rglob("*") if p.is_file()}
+new_live = {p.relative_to(ROOT).as_posix() for p in (ROOT / "plans/evidence/closeout/20261127T133742Z-02").rglob("*") if p.is_file()}
+covered_new = frozenset(NEW) - frozenset(EXCLUSIONS)
+expected = frozenset((README,)) | frozenset(ORIGINAL) | covered_new
+errors = []
+for label, declared, actual in (("original", ORIGINAL, original_live), ("new", NEW, new_live)):
+    missing = sorted(frozenset(declared) - actual)
+    unexpected = sorted(actual - frozenset(declared))
+    print(f"{label}_live_count={len(actual)} {label}_missing={missing} {label}_unexpected={unexpected}")
+    errors += [f"{label}_missing: {p}" for p in missing] + [f"{label}_unexpected: {p}" for p in unexpected]
+counts = {"original": len(ORIGINAL), "new": len(NEW), "exclusions": len(EXCLUSIONS), "covered_new": len(covered_new), "total": len(expected)}
+required_counts = {"original": 21, "new": 15, "exclusions": 4, "covered_new": 11, "total": 33}
+print(f"counts={counts}")
+for key, required_count in required_counts.items():
+    if counts[key] != required_count:
+        errors.append(f"{key}_count={counts[key]} != {required_count}")
+lines = (ROOT / NEW[0]).read_text(encoding="utf-8").splitlines()
+actual = []
+for number, line in enumerate(lines, 1):
+    match = re.fullmatch(r"([0-9a-f]{64})  (.+)", line)
+    if not match:
+        errors.append(f"malformed index line {number}"); continue
+    name = match.group(2)
+    path = Path(name)
+    if path.is_absolute() or name == "." or ".." in path.parts or path.as_posix() != name:
+        errors.append(f"non-root-relative index path: {name}")
+    actual.append(name)
+duplicates = sorted({name for name in actual if actual.count(name) > 1})
+actual_set = frozenset(actual)
+missing = sorted(expected - actual_set)
+unexpected = sorted(actual_set - expected)
+excluded_present = sorted(frozenset(EXCLUSIONS) & actual_set)
+required_missing = sorted(REQUIRED - actual_set)
+print(f"index_line_count={len(lines)} index_entry_count={len(actual)}")
+print(f"duplicates={duplicates} missing={missing} unexpected={unexpected}")
+print(f"excluded_present={excluded_present} required_original_missing={required_missing}")
+for label, values in (("duplicate", duplicates), ("index_missing", missing), ("index_unexpected", unexpected), ("excluded_present", excluded_present), ("required_original_missing", required_missing)):
+    errors += [f"{label}: {value}" for value in values]
+if len(lines) != 33 or len(actual) != 33:
+    errors.append("index must contain exactly 33 well-formed entries")
+if len(set(ORIGINAL)) != len(ORIGINAL) or len(set(NEW)) != len(NEW) or not frozenset(EXCLUSIONS) <= frozenset(NEW):
+    errors.append("invalid declared path tuples")
+print("\n".join(errors))
+print("coverage_result=" + ("FAIL" if errors else "PASS"))
+sys.exit(1 if errors else 0)
+PY
+  rc=$?; printf 'coverage_validation_exit_status=%s\n' "$rc"; [ "$rc" -eq 0 ] || status="$rc"
+  python3 -m json.tool plans/evidence/closeout/20261127T122912Z-01/manifest.json >/dev/null
+  rc=$?; printf 'original_manifest_json_exit_status=%s\n' "$rc"; [ "$rc" -eq 0 ] || status="$rc"
+  python3 -m json.tool plans/evidence/closeout/20261127T133742Z-02/manifest.json >/dev/null
+  rc=$?; printf 'correction_manifest_json_exit_status=%s\n' "$rc"; [ "$rc" -eq 0 ] || status="$rc"
+  git diff --exit-code 0744e726be79239923d279cfbb73f206a0ff241d -- plans/evidence/closeout/20261127T122912Z-01
+  rc=$?; printf 'original_archive_diff_exit_status=%s\n' "$rc"; [ "$rc" -eq 0 ] || status="$rc"
+  original_status="$(git status --porcelain=v1 --untracked-files=all -- plans/evidence/closeout/20261127T122912Z-01)"
+  rc=$?; printf '%s\n' "$original_status"; printf 'original_archive_status_exit_status=%s\n' "$rc"
+  [ "$rc" -eq 0 ] || status="$rc"; [ -z "$original_status" ] || status=1
+  git diff --cached --check
+  rc=$?; printf 'staged_git_whitespace_exit_status=%s\n' "$rc"; [ "$rc" -eq 0 ] || status="$rc"
+  git diff --check
+  rc=$?; printf 'worktree_git_whitespace_exit_status=%s\n' "$rc"; [ "$rc" -eq 0 ] || status="$rc"
+  printf 'exit_status=%s\n' "$status"
+) > plans/evidence/closeout/20261127T133742Z-02/raw/05-final-verification.txt 2>&1
+# Continue only when raw05 ends in exit_status=0; its raw03 gate prevents a failed Markdown phase being hidden.
+
+[06] Separate nonexecutor static-only review; post-index, excluded, nonformal
+# A separate nonexecutor reviewer writes reviewer identity, exact reviewed paths, findings, and exit_status to raw/06-static-review.txt after raw05.
+# Continue only with a completed static review and exit_status=0. This is not formal independent QA/verify or a real-person signature.
+
+[07] PRE-COMMIT closing state; post-index and excluded
+(
+  status=0
+  printf '%s\n' 'state_scope=PRE-COMMIT; correction commit has not been created' 'pending_correction_diff=expected_and_not_an_overall_failure'
+  head="$(git rev-parse HEAD)"; rc=$?; printf 'HEAD=%s\nhead_exit_status=%s\n' "$head" "$rc"
+  [ "$rc" -eq 0 ] || status="$rc"; [ "$head" = 0744e726be79239923d279cfbb73f206a0ff241d ] || status=1
+  git status --porcelain=v1 --untracked-files=all
+  rc=$?; printf 'porcelain_exit_status=%s\n' "$rc"; [ "$rc" -eq 0 ] || status="$rc"
+  git diff --cached --stat
+  rc=$?; printf 'staged_diff_stat_exit_status=%s\n' "$rc"; [ "$rc" -eq 0 ] || status="$rc"
+  git diff --exit-code 0744e726be79239923d279cfbb73f206a0ff241d -- plans/evidence/closeout/20261127T122912Z-01
+  rc=$?; printf 'original_archive_diff_exit_status=%s\n' "$rc"; [ "$rc" -eq 0 ] || status="$rc"
+  git diff --cached --check
+  rc=$?; printf 'staged_git_whitespace_exit_status=%s\n' "$rc"; [ "$rc" -eq 0 ] || status="$rc"
+  printf 'exit_status=%s\n' "$status"
+) > plans/evidence/closeout/20261127T133742Z-02/raw/07-final-state.txt 2>&1
+# Continue only when raw07 ends in exit_status=0. Its HEAD remains the base and its staged correction diff is expected.
+
+[FINAL RESTAGE AND COMMIT] Console only; stop on every failure
+# Restage AFTER all tail logs so final SHA256SUMS/raw05/raw06/raw07 bytes are committed.
+git add -- plans/evidence/README.md plans/evidence/closeout/20261127T133742Z-02
+git diff --exit-code
+# The preceding command must be 0: no unstaged tracked changes.
+git diff --cached --check
+git diff --exit-code 0744e726be79239923d279cfbb73f206a0ff241d -- plans/evidence/closeout/20261127T122912Z-01
+untracked="$(git ls-files --others --exclude-standard)"; printf '%s\n' "$untracked"; test -z "$untracked"
+git diff --cached --name-status -- plans/evidence/README.md plans/evidence/closeout/20261127T133742Z-02
+python3 - <<'PY'
+import json
+import subprocess
+from pathlib import Path
+record = "plans/evidence/closeout/20261127T133742Z-02"
+refs = json.loads(Path(record, "manifest.json").read_text(encoding="utf-8"))["artifact_refs"]
+expected = {"plans/evidence/README.md"} | {f"{record}/{name}" for name in refs}
+actual = set(subprocess.check_output(["git", "diff", "--cached", "--name-only", "--"], text=True).splitlines())
+missing = sorted(expected - actual)
+unexpected = sorted(actual - expected)
+print(f"staged_missing={missing} staged_unexpected={unexpected}")
+if len(refs) != 15 or len(set(refs)) != 15 or actual != expected:
+    raise SystemExit("staged correction must be exactly README plus the 15 record files")
+print("staged_correction_result=PASS")
+PY
+git commit -m 'docs: correct closeout evidence scope and integrity'
+
+[POST-COMMIT] Console only; never append these results to this record
+git rev-parse HEAD
+postcommit_status="$(git status --porcelain=v1 --untracked-files=all)"; printf '%s\n' "$postcommit_status"; test -z "$postcommit_status"
+git diff --exit-code HEAD
+git diff --cached --exit-code
+git diff --exit-code 0744e726be79239923d279cfbb73f206a0ff241d -- plans/evidence/closeout/20261127T122912Z-01
+# raw07 cannot contain postcommit evidence for the commit containing raw07 itself: that would be self-referential.
+# Do not embed the new commit hash or write postcommit logs into that commit. Its hash and clean checks remain outer console evidence.

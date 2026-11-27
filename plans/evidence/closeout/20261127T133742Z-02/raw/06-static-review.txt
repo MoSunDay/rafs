@@ -1,0 +1,142 @@
+C05 separate non-executor static review; immutable-style final record
+reviewed_at_utc=2026-11-27T14:43:38Z
+run_id=20261127T133742Z-02
+correction_of=20261127T122912Z-01
+reviewer_identity=session-scoped non-executor subagent; no real-person UID or signature
+executor_participation=false
+formal_independent_verify=false
+real_person_signature=absent
+review_mode=read-only static review; the sole permitted write is this disclosed post-index exclusion raw06
+product_build_or_tests_executed_by_reviewer=false
+postcommit_checks_executed_by_reviewer=false
+record_policy=this final review text is not to be edited in place; any later review requires a separate record
+
+[EXACT REVIEWED PATHS: README + ALL 15 NEW FILES]
+plans/evidence/README.md
+plans/evidence/closeout/20261127T133742Z-02/SHA256SUMS
+plans/evidence/closeout/20261127T133742Z-02/attachments.md
+plans/evidence/closeout/20261127T133742Z-02/commands.txt
+plans/evidence/closeout/20261127T133742Z-02/exit-review.md
+plans/evidence/closeout/20261127T133742Z-02/known-issues.md
+plans/evidence/closeout/20261127T133742Z-02/manifest.json
+plans/evidence/closeout/20261127T133742Z-02/raw/00-pre-correction-state.txt
+plans/evidence/closeout/20261127T133742Z-02/raw/01-environment.txt
+plans/evidence/closeout/20261127T133742Z-02/raw/02-original-archive-identity.txt
+plans/evidence/closeout/20261127T133742Z-02/raw/03-markdown-check-final.txt
+plans/evidence/closeout/20261127T133742Z-02/raw/05-final-verification.txt
+plans/evidence/closeout/20261127T133742Z-02/raw/06-static-review.txt
+plans/evidence/closeout/20261127T133742Z-02/raw/07-final-state.txt
+plans/evidence/closeout/20261127T133742Z-02/report.md
+plans/evidence/closeout/20261127T133742Z-02/verify-report.md
+reviewed_path_count=16
+
+[COMMANDS USED; ALL INSPECTION/VERIFICATION COMMANDS WERE READ-ONLY]
+pwd
+find plans/evidence/closeout/20261127T133742Z-02 -type f; find plans/evidence/closeout/20261127T122912Z-01 -type f
+cat/sed/nl/grep inspections of the README closeout section and every reviewed new file, including all of commands.txt, manifest.json, SHA256SUMS, raw03, combined raw05, and the raw06/raw07 placeholders
+wc -l and stat -c on the README and new files
+git rev-parse HEAD; git log -1 --format=%H -- plans/evidence/closeout/20261127T122912Z-01
+git status --porcelain=v1 --untracked-files=all -- plans/evidence/closeout/20261127T122912Z-01
+git diff --exit-code 0744e726be79239923d279cfbb73f206a0ff241d -- plans/evidence/closeout/20261127T122912Z-01
+git diff --cached --check; git diff --check; git diff --cached --name-only --; git diff --name-only --
+sha256sum -c plans/evidence/closeout/20261127T133742Z-02/SHA256SUMS
+python3 -m json.tool on both original and correction manifest.json files
+python3 read-only inline closure check: fixed literal new 15-path set, base Git-tree original set, per-blob SHA-256 comparison, index parsing/re-hashing, attachments/manifest field assertions, and raw03/raw05 terminal-status assertions
+python3 read-only inline copy of the documented plans/**/*.md UTF-8/newline/whitespace/local-link/fragment checker
+python3 read-only inline mtime ordering check for raw01/raw03/SHA256SUMS/raw05 and covered files
+date -u +%Y-%m-%dT%H:%M:%SZ
+reviewer_command_note=the first custom closure invocation mixed absolute live paths with repository-relative expected paths and produced a reviewer-script false failure; the corrected repository-relative rerun passed every assertion, with no package write or package finding
+
+[1. IDENTITY EVIDENCE]
+tested_snapshot=fbc8015f8ec1ed7d588a2e70d3704447dbd76927
+original_archive_commit=0744e726be79239923d279cfbb73f206a0ff241d
+correction_base=0744e726be79239923d279cfbb73f206a0ff241d
+observed_HEAD=0744e726be79239923d279cfbb73f206a0ff241d
+manifest_run_id=20261127T133742Z-02
+manifest_correction_of=20261127T122912Z-01
+correction_commit=null
+correction_commit_boundary=deliberately unembedded; the introducing outer Git commit is the sole tail identity boundary, not a signed root manifest or formal independent verification
+identity_result=PASS
+
+[2. ORIGINAL ARCHIVE, INDEX, AND EXACT LIVE-PATH EVIDENCE]
+original_base_tree_count=21
+original_live_count=21
+original_missing=[] original_unexpected=[]
+original_byte_mismatch=[]
+original_archive_diff_exit_status=0
+original_archive_porcelain=empty
+index_readme_count=1 original_index_count=21 covered_new_index_count=11 total_index_count=33
+index_line_count=33 index_entry_count=33
+index_paths=repository-root-relative only
+index_duplicates=[] index_malformed=[] index_nonrelative=[] index_missing=[] index_unexpected=[] index_hash_mismatch=[]
+sha256sum_exit_status=0
+new_live_count=15 new_missing=[] new_unexpected=[]
+covered_new_count=11
+exclusion_count=4
+exclusion_1=plans/evidence/closeout/20261127T133742Z-02/SHA256SUMS (self)
+exclusion_2=plans/evidence/closeout/20261127T133742Z-02/raw/05-final-verification.txt (post-index)
+exclusion_3=plans/evidence/closeout/20261127T133742Z-02/raw/06-static-review.txt (post-index; this record)
+exclusion_4=plans/evidence/closeout/20261127T133742Z-02/raw/07-final-state.txt (post-index)
+excluded_present_in_index=[]
+required_original_newly_covered=SHA256SUMS, raw/09-sha256-check.txt, raw/10-final-state.txt; all three are index entries
+path_absorption=no live path was used to enlarge either fixed expected set; extra paths would be unexpected
+coverage_result=PASS
+
+[3. C03 TIMING, MARKDOWN, REPAIR, AND COMBINED RAW05 EVIDENCE]
+raw03_scope=commands.txt uses sorted((root / "plans").rglob("*.md")), thereby covering the final report and all plans Markdown and their local links/fragments
+raw03_record=markdown_files=25; local_links_checked=339; fragments_checked=105; errors=0; markdown_check_result=PASS; final exit_status=0
+independent_readonly_markdown_rerun=markdown_files=25; local_links_checked=339; fragments_checked=105; errors=0; PASS
+link_target_timing=raw03 PASS includes the final report links to raw03/raw05/raw06/raw07, proving those targets existed when the checker ran; raw06/raw07 placeholder mtimes precede raw03
+covered_files_with_mtime_after_raw03=[]
+raw01_repair_before_raw03=true
+index_generated_after_raw03=true
+raw05_after_index=true
+post_raw03_covered_edit_check=the index re-hashes all 33 covered files successfully and the pre-review unstaged-name check listed only disclosed raw05; no covered text edit was observed
+raw05_attempt_1=starts at line 1; sha256sum/JSON/path/original-diff checks ran; staged_git_whitespace_exit_status=2 at line 55; preserved overall exit_status=2 at line 57
+raw05_repair_note=line 58 explicitly records raw01 blank-line-at-EOF repair and full raw03/index/raw05 rerun
+raw05_attempt_2=starts at line 59 after the repair; final overall exit_status=0 at line 114, which is also the file's final line
+raw05_attempt_2_sha256sum_exit_status=0
+raw05_attempt_2_original_and_correction_manifest_json_exit_status=0,0
+raw05_attempt_2_path_coverage=original_live_count=21; new_live_count=15; counts original=21/new=15/exclusions=4/covered_new=11/total=33; all missing/unexpected/duplicate/excluded/required-original-missing lists empty; coverage_result=PASS; coverage_validation_exit_status=0
+raw05_attempt_2_original_archive_diff_exit_status=0
+raw05_attempt_2_original_archive_status_exit_status=0
+raw05_attempt_2_staged_git_whitespace_exit_status=0
+raw05_attempt_2_worktree_git_whitespace_exit_status=0
+hidden_failure_check=none; attempt 1's whitespace failure is retained and disclosed, and every attempt-2 gate has a recorded passing status independently consistent with current read-only checks
+timing_and_raw05_result=PASS
+
+[4. SCOPE, GATES, AND COMMIT-BOUNDARY EVIDENCE]
+scope=C01-C06 documentation, hash, and exact-path closure only
+product_build=executed=false, status=not_executed, passed=null
+product_tests=executed=false, status=not_executed, passed=null
+product_pass_claim=none; records explicitly say not executed, therefore no pass claim
+m0_evidence=false
+formal_evidence=false
+E01_E27=unchanged_not_advanced
+T_and_Gates=unchanged; staged names are only the README and 15 correction files
+G0=blocked
+release=not_ready
+formal_independent_QA_verify=absent
+real_person_signatures=absent
+run_valid=true only for documented final documentation/hash/path checks; validity_scope expressly excludes product build/test, M0, formal Gate, and independent QA/verify validity
+raw07_at_review_handoff=PRE-COMMIT placeholder with status=NOT_RUN; this is the expected pending parent step, not evidence that raw07 has passed
+raw07_required_parent_gate=populate only as PRE-COMMIT closing state and require final exit_status=0 before final restage/commit
+postcommit_boundary=commands.txt lines 324-331 keep HEAD/status/diff clean checks console-only and prohibit embedding the new commit hash or postcommit logs in this record
+scope_and_gate_result=PASS
+
+[5. ATTACHMENTS, LIMITS, LINKS, AND FINAL WORKFLOW EVIDENCE]
+attachments_inventory=exactly 15 unique table targets, equal to the exact new live set, and includes attachments.md itself
+manifest_artifact_refs=exactly the same 15 unique paths
+line_limits=PASS; iterative README=175 lines (<800); largest new file commands.txt=331 lines (<400); every other pre-review new file is smaller; this raw06 is also required to remain <400 lines
+markdown_links=PASS across all 25 plans Markdown files; no missing local target or fragment
+final_workflow=commands.txt lines 298-322 restages after all tail logs, checks no unstaged tracked diff/whitespace/original change/untracked files, compares the complete staged set to README plus the manifest's unique 15 artifact_refs, and only then specifies git commit
+postcommit_clean_workflow=commands.txt lines 324-331 requires clean porcelain, no worktree or cached diff, and unchanged original archive, all console-only
+attachments_limits_links_workflow_result=PASS
+
+[REVIEW DISPOSITION]
+review_scope_limit=this is static, nonformal C05 review only; it is not product verification, formal independent QA/verify, M0 evidence, a real-person signature, or a Gate/release approval
+pending_nonfinding=parent must still complete PRE-COMMIT raw07 and the documented final restage/exact-set/commit/console-only-postcommit workflow; no postcommit success is claimed here
+findings=none
+blocking_findings=none
+review_result=PASS
+exit_status=0

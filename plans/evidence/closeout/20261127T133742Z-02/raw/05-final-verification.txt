@@ -1,0 +1,114 @@
+attempt=1
+staging_scope=intermediate; final restage occurs after raw05/raw06/raw07
+raw03_markdown_pass_and_final_exit_zero=true
+raw03_gate_exit_status=0
+intermediate_git_add_exit_status=0
+plans/evidence/README.md: 成功
+plans/evidence/closeout/20261127T122912Z-01/SHA256SUMS: 成功
+plans/evidence/closeout/20261127T122912Z-01/attachments.md: 成功
+plans/evidence/closeout/20261127T122912Z-01/commands.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/exit-review.md: 成功
+plans/evidence/closeout/20261127T122912Z-01/known-issues.md: 成功
+plans/evidence/closeout/20261127T122912Z-01/manifest.json: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/00-observed-clean-state.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/01-pre-run-state.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/02-environment.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/03-suite-discovery.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/04-markdown-check-pre-edit.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/05-committed-diff-check.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/06-markdown-check-final.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/06b-markdown-check-final-rerun.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/07-final-diff-check.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/08-manifest-json-check.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/09-sha256-check.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/10-final-state.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/11-final-tracked-diff.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/report.md: 成功
+plans/evidence/closeout/20261127T122912Z-01/verify-report.md: 成功
+plans/evidence/closeout/20261127T133742Z-02/attachments.md: 成功
+plans/evidence/closeout/20261127T133742Z-02/commands.txt: 成功
+plans/evidence/closeout/20261127T133742Z-02/exit-review.md: 成功
+plans/evidence/closeout/20261127T133742Z-02/known-issues.md: 成功
+plans/evidence/closeout/20261127T133742Z-02/manifest.json: 成功
+plans/evidence/closeout/20261127T133742Z-02/raw/00-pre-correction-state.txt: 成功
+plans/evidence/closeout/20261127T133742Z-02/raw/01-environment.txt: 成功
+plans/evidence/closeout/20261127T133742Z-02/raw/02-original-archive-identity.txt: 成功
+plans/evidence/closeout/20261127T133742Z-02/raw/03-markdown-check-final.txt: 成功
+plans/evidence/closeout/20261127T133742Z-02/report.md: 成功
+plans/evidence/closeout/20261127T133742Z-02/verify-report.md: 成功
+sha256sum_exit_status=0
+original_live_count=21 original_missing=[] original_unexpected=[]
+new_live_count=15 new_missing=[] new_unexpected=[]
+counts={'original': 21, 'new': 15, 'exclusions': 4, 'covered_new': 11, 'total': 33}
+index_line_count=33 index_entry_count=33
+duplicates=[] missing=[] unexpected=[]
+excluded_present=[] required_original_missing=[]
+
+coverage_result=PASS
+coverage_validation_exit_status=0
+original_manifest_json_exit_status=0
+correction_manifest_json_exit_status=0
+original_archive_diff_exit_status=0
+
+original_archive_status_exit_status=0
+plans/evidence/closeout/20261127T133742Z-02/raw/01-environment.txt:55: new blank line at EOF.
+staged_git_whitespace_exit_status=2
+worktree_git_whitespace_exit_status=0
+exit_status=2
+repair_note=raw01 blank-line-at-EOF repair completed; full raw03/index/raw05 rerun completed.
+attempt=2_after_whitespace_repair
+staging_scope=intermediate; final restage occurs after raw05/raw06/raw07
+raw03_markdown_pass_and_final_exit_zero=true
+raw03_gate_exit_status=0
+intermediate_git_add_exit_status=0
+plans/evidence/README.md: 成功
+plans/evidence/closeout/20261127T122912Z-01/SHA256SUMS: 成功
+plans/evidence/closeout/20261127T122912Z-01/attachments.md: 成功
+plans/evidence/closeout/20261127T122912Z-01/commands.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/exit-review.md: 成功
+plans/evidence/closeout/20261127T122912Z-01/known-issues.md: 成功
+plans/evidence/closeout/20261127T122912Z-01/manifest.json: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/00-observed-clean-state.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/01-pre-run-state.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/02-environment.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/03-suite-discovery.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/04-markdown-check-pre-edit.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/05-committed-diff-check.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/06-markdown-check-final.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/06b-markdown-check-final-rerun.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/07-final-diff-check.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/08-manifest-json-check.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/09-sha256-check.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/10-final-state.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/raw/11-final-tracked-diff.txt: 成功
+plans/evidence/closeout/20261127T122912Z-01/report.md: 成功
+plans/evidence/closeout/20261127T122912Z-01/verify-report.md: 成功
+plans/evidence/closeout/20261127T133742Z-02/attachments.md: 成功
+plans/evidence/closeout/20261127T133742Z-02/commands.txt: 成功
+plans/evidence/closeout/20261127T133742Z-02/exit-review.md: 成功
+plans/evidence/closeout/20261127T133742Z-02/known-issues.md: 成功
+plans/evidence/closeout/20261127T133742Z-02/manifest.json: 成功
+plans/evidence/closeout/20261127T133742Z-02/raw/00-pre-correction-state.txt: 成功
+plans/evidence/closeout/20261127T133742Z-02/raw/01-environment.txt: 成功
+plans/evidence/closeout/20261127T133742Z-02/raw/02-original-archive-identity.txt: 成功
+plans/evidence/closeout/20261127T133742Z-02/raw/03-markdown-check-final.txt: 成功
+plans/evidence/closeout/20261127T133742Z-02/report.md: 成功
+plans/evidence/closeout/20261127T133742Z-02/verify-report.md: 成功
+sha256sum_exit_status=0
+original_live_count=21 original_missing=[] original_unexpected=[]
+new_live_count=15 new_missing=[] new_unexpected=[]
+counts={'original': 21, 'new': 15, 'exclusions': 4, 'covered_new': 11, 'total': 33}
+index_line_count=33 index_entry_count=33
+duplicates=[] missing=[] unexpected=[]
+excluded_present=[] required_original_missing=[]
+
+coverage_result=PASS
+coverage_validation_exit_status=0
+original_manifest_json_exit_status=0
+correction_manifest_json_exit_status=0
+original_archive_diff_exit_status=0
+
+original_archive_status_exit_status=0
+staged_git_whitespace_exit_status=0
+worktree_git_whitespace_exit_status=0
+exit_status=0
