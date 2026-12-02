@@ -1,0 +1,196 @@
+record=closeout-fresh-run-baseline-v1
+run_id=20261128T073900Z-05
+source_run_id=20261128T011610Z-03
+observed_at_utc=2026-11-28T07:39:01Z
+working_directory=/root/rafs
+$ git rev-parse HEAD
+5018db914e113416266e19d37b4b0aed4e9bd1e5
+exit_status=0
+
+$ git status --porcelain=v1 --untracked-files=all
+ M plans/003-resilience-and-recovery.md
+ M plans/005-performance-and-release.md
+ M plans/006-delivery-assurance.md
+ M plans/README.md
+ M plans/TODO.md
+ M plans/adr/006-performance-and-release-gates.md
+ M plans/evidence/README.md
+?? plans/007-production-equivalence-and-rollout.md
+?? plans/evidence/closeout/20261128T011610Z-03/SHA256SUMS
+?? plans/evidence/closeout/20261128T011610Z-03/artifact-paths.txt
+?? plans/evidence/closeout/20261128T011610Z-03/attachments.md
+?? plans/evidence/closeout/20261128T011610Z-03/commands.txt
+?? plans/evidence/closeout/20261128T011610Z-03/execution-heads.json
+?? plans/evidence/closeout/20261128T011610Z-03/exit-review.md
+?? plans/evidence/closeout/20261128T011610Z-03/known-issues.md
+?? plans/evidence/closeout/20261128T011610Z-03/manifest.json
+?? plans/evidence/closeout/20261128T011610Z-03/raw/00-pre-repair-state.txt
+?? plans/evidence/closeout/20261128T011610Z-03/raw/01-environment.txt
+?? plans/evidence/closeout/20261128T011610Z-03/raw/02-archive-identity.txt
+?? plans/evidence/closeout/20261128T011610Z-03/raw/03-preflight.txt
+?? plans/evidence/closeout/20261128T011610Z-03/raw/04-negative-control.txt
+?? plans/evidence/closeout/20261128T011610Z-03/raw/05-final-verification.txt
+?? plans/evidence/closeout/20261128T011610Z-03/raw/06-independent-review-boundary.txt
+?? plans/evidence/closeout/20261128T011610Z-03/raw/07-final-state.txt
+?? plans/evidence/closeout/20261128T011610Z-03/report.md
+?? plans/evidence/closeout/20261128T011610Z-03/tools/closeout_attempts.py
+?? plans/evidence/closeout/20261128T011610Z-03/tools/closeout_body.py
+?? plans/evidence/closeout/20261128T011610Z-03/tools/closeout_check.py
+?? plans/evidence/closeout/20261128T011610Z-03/tools/closeout_checks.py
+?? plans/evidence/closeout/20261128T011610Z-03/tools/closeout_config.py
+?? plans/evidence/closeout/20261128T011610Z-03/tools/closeout_heads.py
+?? plans/evidence/closeout/20261128T011610Z-03/tools/closeout_logs.py
+?? plans/evidence/closeout/20261128T011610Z-03/tools/closeout_negative.py
+?? plans/evidence/closeout/20261128T011610Z-03/tools/closeout_newrun.py
+?? plans/evidence/closeout/20261128T011610Z-03/tools/markdown_check.py
+?? plans/evidence/closeout/20261128T011610Z-03/tools/run_stage.sh
+?? plans/evidence/closeout/20261128T011610Z-03/verify-report.md
+?? plans/evidence/closeout/20261128T065415Z-04/SHA256SUMS
+?? plans/evidence/closeout/20261128T065415Z-04/artifact-paths.txt
+?? plans/evidence/closeout/20261128T065415Z-04/attachments.md
+?? plans/evidence/closeout/20261128T065415Z-04/commands.txt
+?? plans/evidence/closeout/20261128T065415Z-04/execution-heads.json
+?? plans/evidence/closeout/20261128T065415Z-04/exit-review.md
+?? plans/evidence/closeout/20261128T065415Z-04/known-issues.md
+?? plans/evidence/closeout/20261128T065415Z-04/manifest.json
+?? plans/evidence/closeout/20261128T065415Z-04/raw/00-pre-repair-state.txt
+?? plans/evidence/closeout/20261128T065415Z-04/raw/01-environment.txt
+?? plans/evidence/closeout/20261128T065415Z-04/raw/02-archive-identity.txt
+?? plans/evidence/closeout/20261128T065415Z-04/raw/03-preflight.txt
+?? plans/evidence/closeout/20261128T065415Z-04/raw/04-negative-control.txt
+?? plans/evidence/closeout/20261128T065415Z-04/raw/05-final-verification.txt
+?? plans/evidence/closeout/20261128T065415Z-04/raw/06-independent-review-boundary.txt
+?? plans/evidence/closeout/20261128T065415Z-04/raw/07-final-state.txt
+?? plans/evidence/closeout/20261128T065415Z-04/report.md
+?? plans/evidence/closeout/20261128T065415Z-04/tools/closeout_attempts.py
+?? plans/evidence/closeout/20261128T065415Z-04/tools/closeout_body.py
+?? plans/evidence/closeout/20261128T065415Z-04/tools/closeout_check.py
+?? plans/evidence/closeout/20261128T065415Z-04/tools/closeout_checks.py
+?? plans/evidence/closeout/20261128T065415Z-04/tools/closeout_config.py
+?? plans/evidence/closeout/20261128T065415Z-04/tools/closeout_heads.py
+?? plans/evidence/closeout/20261128T065415Z-04/tools/closeout_logs.py
+?? plans/evidence/closeout/20261128T065415Z-04/tools/closeout_negative.py
+?? plans/evidence/closeout/20261128T065415Z-04/tools/closeout_newrun.py
+?? plans/evidence/closeout/20261128T065415Z-04/tools/markdown_check.py
+?? plans/evidence/closeout/20261128T065415Z-04/tools/run_stage.sh
+?? plans/evidence/closeout/20261128T065415Z-04/verify-report.md
+exit_status=0
+
+$ git diff --stat
+ plans/003-resilience-and-recovery.md           | 10 ++--
+ plans/005-performance-and-release.md           | 45 +++++++--------
+ plans/006-delivery-assurance.md                | 78 +++++++++++++++-----------
+ plans/README.md                                | 10 +++-
+ plans/TODO.md                                  | 39 +++++++------
+ plans/adr/006-performance-and-release-gates.md | 29 +++++++---
+ plans/evidence/README.md                       | 17 ++++--
+ 7 files changed, 134 insertions(+), 94 deletions(-)
+exit_status=0
+
+$ git diff --cached --stat
+
+exit_status=0
+
+$ git diff --cached --name-only
+
+exit_status=0
+
+pre_run_staged_empty=true
+archive_run=20261127T122912Z-01 files=21 content_sha256=8d593db61ede22905062a70ccdaac102d91eda986a7a72e751012cbe1e3d0e6d
+archive_run=20261127T133742Z-02 files=15 content_sha256=cb36f3a8286130fb1a32a2f17130a92a8925ab17d419c1e9cb590d9eaba46070
+archive_run=20261128T011610Z-03 files=29 content_sha256=fc30bfc7183cc4a9f66f7f2770ba31a95cb2e9db76164ae78a1b2dc5e6d8c577
+archive_run=20261128T065415Z-04 files=29 content_sha256=84f7a8c82fe0507a463f168037362c0a77b36a0e97afd1c7bcac158c1f6b08ae
+archive_file=3b9730b00fa17ec3ce8625ae0aee42bd340ea96d9c15b5851daa1d18c350c2f8  plans/evidence/closeout/20261127T122912Z-01/SHA256SUMS
+archive_file=88cca0a638dfc8c68dff503fae9c11b585991bef2e4cfbb510e5390263335296  plans/evidence/closeout/20261127T122912Z-01/attachments.md
+archive_file=490136e4255bbfc4b6326f3c1a5e2ef3696075b138d5f004701f736d4a159382  plans/evidence/closeout/20261127T122912Z-01/commands.txt
+archive_file=d00a79df3c59bd19bd3caefd3ac0496215195d9a24927f7912bffa4c933f9839  plans/evidence/closeout/20261127T122912Z-01/exit-review.md
+archive_file=c724342c2b51a09aa262a6df468637d3e733c750b4c480b44ad00e8544a06152  plans/evidence/closeout/20261127T122912Z-01/known-issues.md
+archive_file=ccb0778b8ab880d72b1ffaa1bc124b863faf1afaae01e4e762701343caab13b9  plans/evidence/closeout/20261127T122912Z-01/manifest.json
+archive_file=bd63ed329ae3ee16d72d9d86f482a151e785069b360cc2a4b49495184a8a1876  plans/evidence/closeout/20261127T122912Z-01/raw/00-observed-clean-state.txt
+archive_file=878baf7a2254ead5c1d9d9926eea4c1758a858f2e49ae969a5e63e1387dda914  plans/evidence/closeout/20261127T122912Z-01/raw/01-pre-run-state.txt
+archive_file=1b8b7adb061ecbdd69bb27a54bc7c19e7bd6c77acb835c0e0e936af431a40269  plans/evidence/closeout/20261127T122912Z-01/raw/02-environment.txt
+archive_file=79b1634b10b8baff916d8ba59a9952117586a9673538998f98125e484cf6a0fc  plans/evidence/closeout/20261127T122912Z-01/raw/03-suite-discovery.txt
+archive_file=bf4510dd3a54f81a03877162b42b0ea8c92911c9fee0a00a0912e0f884b7b376  plans/evidence/closeout/20261127T122912Z-01/raw/04-markdown-check-pre-edit.txt
+archive_file=65b8f9a1acff2c207f62cb7ede0c6703f0bada1a2f9f280dd19d33ec383184e0  plans/evidence/closeout/20261127T122912Z-01/raw/05-committed-diff-check.txt
+archive_file=ab661fd91f4f36ca645d932cd253b70df0a0752926cf30aebf10f458bc56ab33  plans/evidence/closeout/20261127T122912Z-01/raw/06-markdown-check-final.txt
+archive_file=721c8d1259321786c17c0d4bc79e77e11953e10f0c7a8bd19d387928c511dcab  plans/evidence/closeout/20261127T122912Z-01/raw/06b-markdown-check-final-rerun.txt
+archive_file=82b92193ce2c866b2600e33973400e40b2a22130db1fb0eb9da7b22f85b128eb  plans/evidence/closeout/20261127T122912Z-01/raw/07-final-diff-check.txt
+archive_file=a28a54e554d12a296f874c19559c4209040cb3a61b1cc290d9896621a93c3af9  plans/evidence/closeout/20261127T122912Z-01/raw/08-manifest-json-check.txt
+archive_file=92a7843ce1f844be9c8877fe02b4916b1c0019bce50328ecd50ec116fe1372d3  plans/evidence/closeout/20261127T122912Z-01/raw/09-sha256-check.txt
+archive_file=fa3a96ac4d114616c563a81f1aca062fa7fd1bd2382b360e8ec46c227ff590cf  plans/evidence/closeout/20261127T122912Z-01/raw/10-final-state.txt
+archive_file=01bcf76256d820a996f2778308fa94b1b243828178f2bf00de95013ca32e9d57  plans/evidence/closeout/20261127T122912Z-01/raw/11-final-tracked-diff.txt
+archive_file=d5cdf53dc4ac964df60ca657d4cca2bc7a437b4a36217c8fd2f7fc151f526c63  plans/evidence/closeout/20261127T122912Z-01/report.md
+archive_file=a19b45d41be901f5da1f3b88f8514b73a4c6defa0f09d5e231ef1d7bb592acf1  plans/evidence/closeout/20261127T122912Z-01/verify-report.md
+archive_file=709f927b1ec4ba6295cf3bf9956be21e8abdc7a19c425a0dd03be698aa263695  plans/evidence/closeout/20261127T133742Z-02/SHA256SUMS
+archive_file=d7277c42d8ea22e2f1583afe111465ff615235f25f455131379c5fc9c2d8fd9c  plans/evidence/closeout/20261127T133742Z-02/attachments.md
+archive_file=815c17915368da6ae0d07b94d619c1e0e63014b13e0b3e5dd40a98833270f234  plans/evidence/closeout/20261127T133742Z-02/commands.txt
+archive_file=d9cea08f2f6ef5b8fd34768375470d4070f988bb82c2d541eb6f05e8fca61667  plans/evidence/closeout/20261127T133742Z-02/exit-review.md
+archive_file=56f9d8e10fb3d41e1808637ec4cf355701fb05493cf7294e6c83038a8798c24d  plans/evidence/closeout/20261127T133742Z-02/known-issues.md
+archive_file=2d236ca24e5457aa71aeebf6e703cd373fac421f97037c90d1bea0f1ffb5414d  plans/evidence/closeout/20261127T133742Z-02/manifest.json
+archive_file=ec216c6b4c8292f8996b2d3bcaca6fc6588b33080c37dde0acea9aafc723c0ed  plans/evidence/closeout/20261127T133742Z-02/raw/00-pre-correction-state.txt
+archive_file=d74c1fea321657604f79ae29126c4a69a2f794499f4348a225cc46b11f2011f4  plans/evidence/closeout/20261127T133742Z-02/raw/01-environment.txt
+archive_file=06a0df1f8f510a6fbf68733701b689fa05c59f5cd46a4b6c51d432d575466c36  plans/evidence/closeout/20261127T133742Z-02/raw/02-original-archive-identity.txt
+archive_file=fbf80916bbf1a04fbd5e75e8ddd974ec63dfc54285a1f030dce4b56d41194e84  plans/evidence/closeout/20261127T133742Z-02/raw/03-markdown-check-final.txt
+archive_file=baa355ac66f48c80e423fc8cbb1839c8c039b872ce25af67143c1cb8ff115bf3  plans/evidence/closeout/20261127T133742Z-02/raw/05-final-verification.txt
+archive_file=0b94ad5650ae18b459b9db90e0e724fa26e4895afb5e200300b78172e9887536  plans/evidence/closeout/20261127T133742Z-02/raw/06-static-review.txt
+archive_file=c6b1b0ebfe70054f1b6aa291cd3d8c0c77b8053990678496412b2a187092e83e  plans/evidence/closeout/20261127T133742Z-02/raw/07-final-state.txt
+archive_file=5e058d49fa21cdb90133d9e5030c35911879bd464e605d6b569823e1bc69f506  plans/evidence/closeout/20261127T133742Z-02/report.md
+archive_file=7a274ed0ca9bba403a65442244e60717b14fb921117dfd163b0f775a89a19f58  plans/evidence/closeout/20261127T133742Z-02/verify-report.md
+archive_file=836167986cf8ca25b9f0cdc2b112cb9236b8c782119b9c61968da589f76df57b  plans/evidence/closeout/20261128T011610Z-03/SHA256SUMS
+archive_file=99c7306fdb00ee668aee34b13115d0a2c24ebb54f84009c8c72f6418bd851c1b  plans/evidence/closeout/20261128T011610Z-03/artifact-paths.txt
+archive_file=8f8d32d781a8472941f705d7800547dee3de5dbbce4f9f4ca535e85f4db4adf5  plans/evidence/closeout/20261128T011610Z-03/attachments.md
+archive_file=b0b242b8d13c222d99266927f206112971c636b116afd7a89a3e23da8c296f3f  plans/evidence/closeout/20261128T011610Z-03/commands.txt
+archive_file=396a6fecc9f605f43a6ac4e1fb5bd7218e9756d046e6cdebf9c917359a99babb  plans/evidence/closeout/20261128T011610Z-03/execution-heads.json
+archive_file=47caa8af2a686e25c7a4b461eb8fde821ac7d7893f0347e2a23da95a5655cb0e  plans/evidence/closeout/20261128T011610Z-03/exit-review.md
+archive_file=26705db6e244dbd3ca1245370f5fd7ad3823d67dcd348c15b3c735eb62bc8e35  plans/evidence/closeout/20261128T011610Z-03/known-issues.md
+archive_file=29e786faf7054d735d64a812a7a0e05b7a3f5d9863ffa0e5101084802950ac81  plans/evidence/closeout/20261128T011610Z-03/manifest.json
+archive_file=491c5b5c7520a7c14eed6baf976a358af67ee007a78da1384b6cb3b99f3c2feb  plans/evidence/closeout/20261128T011610Z-03/raw/00-pre-repair-state.txt
+archive_file=ddf990503513e16efeda08a5810f1a96b316602279d0bd378551f9053316d8a9  plans/evidence/closeout/20261128T011610Z-03/raw/01-environment.txt
+archive_file=90b8f15be67176dfc3ad7182fa34a499a5ee1b387f372250524c9eb8da7c2c3b  plans/evidence/closeout/20261128T011610Z-03/raw/02-archive-identity.txt
+archive_file=8ec402169748277c51a94bafd9c2120887a622371f8636a5852f73b207cddf6e  plans/evidence/closeout/20261128T011610Z-03/raw/03-preflight.txt
+archive_file=6828852171049190e13da9ed936b8aac2426e3cb597195158b90519bb58ad069  plans/evidence/closeout/20261128T011610Z-03/raw/04-negative-control.txt
+archive_file=f302b57793ce812d5ab57a5c1d75529319bf39d0699d5e495a98fd28315d8dde  plans/evidence/closeout/20261128T011610Z-03/raw/05-final-verification.txt
+archive_file=2ef874aadcb7a3bca9137ec2aa55d053651a15da4d60fb162a22b50acef8cf72  plans/evidence/closeout/20261128T011610Z-03/raw/06-independent-review-boundary.txt
+archive_file=9f807d6c63d304695d145735f3172a444f96de21b4c4858eaa0354dac44d196e  plans/evidence/closeout/20261128T011610Z-03/raw/07-final-state.txt
+archive_file=74e05087e68b0b6890934938f7d02093dd8ff6ff43629bdb8665a05be7353576  plans/evidence/closeout/20261128T011610Z-03/report.md
+archive_file=bf2fbab0696e494e189687bc699ecc9c28fa8d01c83861c6932060a97bdd8d24  plans/evidence/closeout/20261128T011610Z-03/tools/closeout_attempts.py
+archive_file=7bea341422a9bbca13ce8084dec2ad9ddaf3c6f643f8e1c94fb2f09b63580e21  plans/evidence/closeout/20261128T011610Z-03/tools/closeout_body.py
+archive_file=996f54093c67bec307696bf82d5956b2f115af7a912cf174ba5cbc876ce689c6  plans/evidence/closeout/20261128T011610Z-03/tools/closeout_check.py
+archive_file=c414d53be2a3f0db1969cf9f542b87944c5dac4dd99274fa00db82017c47ecdc  plans/evidence/closeout/20261128T011610Z-03/tools/closeout_checks.py
+archive_file=f5a534098474a4e50245b6ed9b5647c2a52910c1f066e1807e13d1e601913a1f  plans/evidence/closeout/20261128T011610Z-03/tools/closeout_config.py
+archive_file=3a575253501b4ce7d19a648d8a9043a23e60c31ce6afaaf85cfcdbbb9e70bd8d  plans/evidence/closeout/20261128T011610Z-03/tools/closeout_heads.py
+archive_file=0b34e6b96688c9045a381b6712db4674bf892c8543eee26d206625d3df1ba12e  plans/evidence/closeout/20261128T011610Z-03/tools/closeout_logs.py
+archive_file=4bd489943fd0a307101bcc74bff98ca9fb72bda257814a305c16232af73f6a56  plans/evidence/closeout/20261128T011610Z-03/tools/closeout_negative.py
+archive_file=4758b16dabec08c5f378eed89da205e9046dae87f9c09a9f9ceaf53e1a5c5e07  plans/evidence/closeout/20261128T011610Z-03/tools/closeout_newrun.py
+archive_file=d8d679d6c3e5547db74e8d1e81f5ef1de1b3b329c1eb295d14b2c4d044530e59  plans/evidence/closeout/20261128T011610Z-03/tools/markdown_check.py
+archive_file=78dc1b227f0a8f1d4fd9d67663444515d023b12fe285c05db63c53c272bda5df  plans/evidence/closeout/20261128T011610Z-03/tools/run_stage.sh
+archive_file=68a41c24419e98a6b578331eade5da5a67eea49000f101d1d01294ed27ead8f1  plans/evidence/closeout/20261128T011610Z-03/verify-report.md
+archive_file=ce1cf99f77602c30423c04b5c3ce79764dfe9fac4249e7d3128a6959a1d6a306  plans/evidence/closeout/20261128T065415Z-04/SHA256SUMS
+archive_file=392abc27b68ea566ba29cccbcda77d7941c6cc6b7f5c5b08ccdeefc91a62c23a  plans/evidence/closeout/20261128T065415Z-04/artifact-paths.txt
+archive_file=a314ee739922644e701d5ec608d1c60e7541f1fe03e2472efc0cbeca4b451c2e  plans/evidence/closeout/20261128T065415Z-04/attachments.md
+archive_file=8145bcf699776ec0493a3acfb421638737ab12150172d22cb20cc3851bcd9d15  plans/evidence/closeout/20261128T065415Z-04/commands.txt
+archive_file=d7cd1b9074b717f263e1c0de6f829a5894115d8354d76a16eb3674f308570bef  plans/evidence/closeout/20261128T065415Z-04/execution-heads.json
+archive_file=2669baa2871dc3a4d2950f7b127ad1346b1b6a0ebbc46f3ae2d2784699f0464c  plans/evidence/closeout/20261128T065415Z-04/exit-review.md
+archive_file=dc0a30fdda1325cdfa5485ef93dbada95f953367e278359a3ca22d710a4346e6  plans/evidence/closeout/20261128T065415Z-04/known-issues.md
+archive_file=51ce051f8ab219a549ba0c83e01f1d07187033a1e3f5912c8a2bc39d7c13147d  plans/evidence/closeout/20261128T065415Z-04/manifest.json
+archive_file=92bfe85069a6dc8aa2bb154817e4af0a7e7a21f021d365484f200420d5cf9e1d  plans/evidence/closeout/20261128T065415Z-04/raw/00-pre-repair-state.txt
+archive_file=7a9fdcc39ef98d5dff44118c2d0fad2e14ceb9907e8925fae2ef9cd0a3cd3438  plans/evidence/closeout/20261128T065415Z-04/raw/01-environment.txt
+archive_file=b6b0bfa659b469249d431805c50d88d3ef528e93c1d74fedaad3525bc8a740a1  plans/evidence/closeout/20261128T065415Z-04/raw/02-archive-identity.txt
+archive_file=f88c8ab2c962a17835a72f06c7b13eba5111b1f25391a30f99a291150efcfd7c  plans/evidence/closeout/20261128T065415Z-04/raw/03-preflight.txt
+archive_file=3f05afd3b5dce5e13808cf32f8b6befbc7584bfd7a221806cf0ac9ad69115bf4  plans/evidence/closeout/20261128T065415Z-04/raw/04-negative-control.txt
+archive_file=ac14bd2162d43e6cdc84658307a83ae12abf9662bf8aa3077f5499db29bfa216  plans/evidence/closeout/20261128T065415Z-04/raw/05-final-verification.txt
+archive_file=fc05bc9ee7e20ca77a925e8e78ae0a365c115b54f8082b6cb5d069b8f89e66a8  plans/evidence/closeout/20261128T065415Z-04/raw/06-independent-review-boundary.txt
+archive_file=7bf06245b1072e15ab4e1450524cabffac9f8519cfcc5ddc8e1ce6f2d533729a  plans/evidence/closeout/20261128T065415Z-04/raw/07-final-state.txt
+archive_file=bc3c6d07e8ae94c1a35ee1667c96d5816ae3a5ab9185988c86a1e8766fed7500  plans/evidence/closeout/20261128T065415Z-04/report.md
+archive_file=623c158d3c3de836156f884b9ad88458303c49c2a1216fdbb3fe9d27d3113a4f  plans/evidence/closeout/20261128T065415Z-04/tools/closeout_attempts.py
+archive_file=7bea341422a9bbca13ce8084dec2ad9ddaf3c6f643f8e1c94fb2f09b63580e21  plans/evidence/closeout/20261128T065415Z-04/tools/closeout_body.py
+archive_file=52dabd3a4a150b08d030513c5fc8999baebf9393d6d4ade01107f4fe3e8b3600  plans/evidence/closeout/20261128T065415Z-04/tools/closeout_check.py
+archive_file=c414d53be2a3f0db1969cf9f542b87944c5dac4dd99274fa00db82017c47ecdc  plans/evidence/closeout/20261128T065415Z-04/tools/closeout_checks.py
+archive_file=f5a534098474a4e50245b6ed9b5647c2a52910c1f066e1807e13d1e601913a1f  plans/evidence/closeout/20261128T065415Z-04/tools/closeout_config.py
+archive_file=3a575253501b4ce7d19a648d8a9043a23e60c31ce6afaaf85cfcdbbb9e70bd8d  plans/evidence/closeout/20261128T065415Z-04/tools/closeout_heads.py
+archive_file=0b34e6b96688c9045a381b6712db4674bf892c8543eee26d206625d3df1ba12e  plans/evidence/closeout/20261128T065415Z-04/tools/closeout_logs.py
+archive_file=16b00a56c7e0be4a882fefe905bdbfbfdab6c9fdffd74e6f31b20776c004d0ba  plans/evidence/closeout/20261128T065415Z-04/tools/closeout_negative.py
+archive_file=c716e782f881c0bd32e268982694a851ccb149103b5d1abe2c22399a77b06cd1  plans/evidence/closeout/20261128T065415Z-04/tools/closeout_newrun.py
+archive_file=d8d679d6c3e5547db74e8d1e81f5ef1de1b3b329c1eb295d14b2c4d044530e59  plans/evidence/closeout/20261128T065415Z-04/tools/markdown_check.py
+archive_file=49edb9987bf347e856c149e3bcaf3f56306094607b61898a4b5d82b8b8b5377e  plans/evidence/closeout/20261128T065415Z-04/tools/run_stage.sh
+archive_file=1db52e417c8328d63806faa1544f991aaaca810c392d6278d11dd449b9d278bf  plans/evidence/closeout/20261128T065415Z-04/verify-report.md

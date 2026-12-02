@@ -1,0 +1,279 @@
+{
+  "record_type": "repository-verification-closeout-repair",
+  "record_id": "CLOSEOUT-20261128T011610Z-03",
+  "run_id": "20261128T011610Z-03",
+  "created_at": "2026-11-28T01:16:10Z",
+  "working_directory": "/root/rafs",
+  "correction_of": "20261127T133742Z-02",
+  "original_record": {
+    "run_id": "20261127T122912Z-01",
+    "archive_path": "plans/evidence/closeout/20261127T122912Z-01",
+    "archive_commit": "0744e726be79239923d279cfbb73f206a0ff241d"
+  },
+  "tested_snapshot": "fbc8015f8ec1ed7d588a2e70d3704447dbd76927",
+  "original_archive_commit": "0744e726be79239923d279cfbb73f206a0ff241d",
+  "previous_correction_commit": "5018db914e113416266e19d37b4b0aed4e9bd1e5",
+  "repair_base": "5018db914e113416266e19d37b4b0aed4e9bd1e5",
+  "repair_commit": null,
+  "repair_commit_status": "pending_outer_commit",
+  "repair_tree": null,
+  "repair_tree_status": "pending_outer_commit",
+  "commit_identity_note": "The commit and tree introducing this record are outer anchors. A self-contained record cannot truthfully embed its own introducing commit or final tree identity before that commit exists.",
+  "scope": "A01-A03 and C01-C06 documentation, replay, negative-control, hash, exact-path and exact-stage closure only",
+  "pre_repair_state": {
+    "head": "5018db914e113416266e19d37b4b0aed4e9bd1e5",
+    "porcelain": "clean",
+    "unstaged_diff": false,
+    "staged_diff": false,
+    "raw_ref": "raw/00-pre-repair-state.txt"
+  },
+  "concurrent_preservation": {
+    "observed_after_raw00": true,
+    "tracked_unstaged": [
+      "plans/003-resilience-and-recovery.md",
+      "plans/005-performance-and-release.md",
+      "plans/006-delivery-assurance.md",
+      "plans/README.md",
+      "plans/TODO.md",
+      "plans/adr/006-performance-and-release-gates.md"
+    ],
+    "untracked": [
+      "plans/007-production-equivalence-and-rollout.md"
+    ],
+    "tracked_count": 6,
+    "untracked_count": 1,
+    "rule": "These seven exact concurrent paths (6 tracked + 1 untracked) belong to another agent. They were neither modified nor staged by this repair and are not absorbed into its path or hash closure. plans/evidence/README.md is repair-owned, is not concurrent, and was exact-staged together with all 27 run paths; all seven concurrent paths remained unstaged."
+  },
+  "environment": {
+    "explicit_non_secret_fields_only": true,
+    "raw_ref": "raw/01-environment.txt"
+  },
+  "archives": {
+    "20261127T122912Z-01": {
+      "files": 21,
+      "frozen_commit": "0744e726be79239923d279cfbb73f206a0ff241d",
+      "byte_identical": true
+    },
+    "20261127T133742Z-02": {
+      "files": 15,
+      "frozen_commit": "5018db914e113416266e19d37b4b0aed4e9bd1e5",
+      "byte_identical": true
+    },
+    "raw_ref": "raw/02-archive-identity.txt"
+  },
+  "historical_raw05": {
+    "path": "plans/evidence/closeout/20261127T133742Z-02/raw/05-final-verification.txt",
+    "external_log_supplied": false,
+    "fully_recoverable": false,
+    "note": "Only the archived in-repository log is available to this repair. Without an external invocation/terminal log, the historical raw05 command context, transient states and execution chronology cannot be completely recovered. This run replays new checks; it does not reconstruct or certify the historical attempt."
+  },
+  "legacy_attempts": {
+    "status": "legacy_unverified",
+    "raw_refs": [
+      "raw/01-environment.txt",
+      "raw/02-archive-identity.txt",
+      "raw/03-preflight.txt",
+      "raw/04-negative-control.txt",
+      "raw/05-final-verification.txt",
+      "raw/06-independent-review-boundary.txt",
+      "raw/07-final-state.txt"
+    ],
+    "old_bytes_rule": "Legacy bytes remain unchanged prefixes and all historical failures remain preserved. The completed real replay only appended sealed attempts; this metadata finalization does not rewrite raw logs.",
+    "historical_failures_preserved": true,
+    "sufficient_as_current_evidence": false,
+    "fresh_appended_replay_required": false,
+    "fresh_appended_replay_completed": true,
+    "first_sealed_attempt_chain": "For each raw log, the first new sealed attempt sets previous_attempt_sha256 to that log's legacy-history digest; later sealed attempts chain to the preceding sealed attempt digest. Only the latest sealed attempts, not legacy exits, support the current result."
+  },
+  "closeout_modules": [
+    {
+      "path": "tools/closeout_attempts.py",
+      "role": "safe raw initialization, private execution capture, append-only attempt sealing and finish-time head update"
+    },
+    {
+      "path": "tools/closeout_checks.py",
+      "role": "common checks, deterministic index generation, exact-path and exact-staging gates"
+    },
+    {
+      "path": "tools/closeout_config.py",
+      "role": "shared frozen paths, concurrent-preservation sets, stage dependencies and pure path/hash helpers"
+    },
+    {
+      "path": "tools/closeout_heads.py",
+      "role": "canonical execution-head construction, validation and atomic replacement"
+    },
+    {
+      "path": "tools/closeout_logs.py",
+      "role": "legacy-prefix parsing, sealed-attempt chaining, dependency and freshness validation"
+    },
+    {
+      "path": "tools/closeout_negative.py",
+      "role": "real failure injection confined to a disposable repository copy"
+    }
+  ],
+  "execution_heads": {
+    "path": "execution-heads.json",
+    "artifact_set_member": true,
+    "sha256sums_excluded": true,
+    "generation_rule": "Generated only by a real logged-stage finish, never hand-written; atomically refreshed after every finish.",
+    "bindings": [
+      "latest attempt number, kind and sealed attempt digest",
+      "SHA-256 of the complete current raw log bytes",
+      "legacy attempt count and legacy-history digest"
+    ],
+    "detects": [
+      "raw05/raw06/raw07 record-boundary suffix truncation",
+      "stale, missing, malformed or non-canonical execution heads",
+      "head-update failure after an appended attempt"
+    ],
+    "external_trust_anchor": false,
+    "colluding_rewrite_resistant": false,
+    "trust_rule": "Heads provide internal tamper evidence only. Colluding rewrites of logs, heads and tools require an outer Git commit/tree or separately anchored independent review for detection."
+  },
+  "formal_evidence": false,
+  "evidence_id": null,
+  "task_id": [],
+  "requirement_id": [],
+  "design_id": [],
+  "test_id": [],
+  "fault_id": [],
+  "case_id": [],
+  "pair_id": [],
+  "product_verification": {
+    "build_executed": false,
+    "build_status": "not_executed",
+    "build_passed": null,
+    "tests_executed": false,
+    "tests_status": "not_executed",
+    "tests_passed": null,
+    "status_note": "not executed, therefore no product pass claim",
+    "m0_evidence": false
+  },
+  "task_and_gate_state": {
+    "E01_E27": "unchanged_not_advanced",
+    "T_and_Gates": "unchanged",
+    "G0": "blocked",
+    "release": "not_ready"
+  },
+  "independence": {
+    "formal_independent_qa_verify": false,
+    "real_person_signatures": false,
+    "external_independent_review_performed": false,
+    "external_independent_review_status": "pending_outer",
+    "raw06_kind": "executor_prepared_boundary_only_not_a_review",
+    "raw06_raw_ref": "raw/06-independent-review-boundary.txt",
+    "external_review_rule": "An outer reviewer must supply a separately anchored record; raw06 cannot certify itself or its author as independent."
+  },
+  "checks": {
+    "C03_preflight": {
+      "status": "passed",
+      "raw_ref": "raw/03-preflight.txt"
+    },
+    "C04_negative_control_and_index": {
+      "status": "passed",
+      "negative_control_raw_ref": "raw/04-negative-control.txt",
+      "index": "SHA256SUMS",
+      "verified_index_entries": 59
+    },
+    "C05_final_verification": {
+      "status": "passed",
+      "raw_ref": "raw/05-final-verification.txt"
+    },
+    "C06_independence_boundary_and_precommit_state": {
+      "boundary_status": "recorded_external_review_pending",
+      "raw06_ref": "raw/06-independent-review-boundary.txt",
+      "precommit_status": "captured",
+      "raw07_ref": "raw/07-final-state.txt"
+    }
+  },
+  "negative_control": {
+    "current_status": "passed",
+    "kind": "isolated_real_failure_harness_in_disposable_repository_copy",
+    "expected_command_exit_status": 42,
+    "implemented_coverage": [
+      "common preflight rejection",
+      "index refusal and newly generated index becoming stale after a covered edit",
+      "final --before-stage staged-set rejection",
+      "real git add staging failure and rollback",
+      "post-stage failure rollback and exact index-state restoration",
+      "raw05/raw06/raw07 record-boundary suffix truncation",
+      "stale, missing and malformed execution heads plus finish-time head-update failure",
+      "forbidden special files, directory/symlink entries and raw-log symlink safety",
+      "legacy failed-attempt preservation, rejection as current evidence and appended sealed replay chaining"
+    ],
+    "outer_repository_invariants": [
+      "HEAD unchanged",
+      "full index-state hash unchanged",
+      "no staged paths created",
+      "no commit created"
+    ],
+    "legacy_raw_ref": "raw/04-negative-control.txt",
+    "legacy_attempt_current_evidence": false,
+    "synthetic_early_exit_rule": "Any old hardcoded synthetic early-exit probe is additional only and is never the sole negative-control proof."
+  },
+  "integrity": {
+    "path_style": "repository_root_relative",
+    "status": "generated_and_verified_by_fresh_sealed_replay",
+    "readme_count": 1,
+    "historical_archive_count": 36,
+    "original_archive_count": 21,
+    "previous_correction_count": 15,
+    "new_record_file_count": 27,
+    "exclusion_count": 5,
+    "covered_new_count": 22,
+    "expected": 59,
+    "verified": 59,
+    "count_rule": "59 = evidence README 1 + historical archives 36 + covered new files 22; the real replay deterministically regenerated and verified the index with exactly 59 entries.",
+    "exclusions": [
+      "plans/evidence/closeout/20261128T011610Z-03/SHA256SUMS",
+      "plans/evidence/closeout/20261128T011610Z-03/execution-heads.json",
+      "plans/evidence/closeout/20261128T011610Z-03/raw/05-final-verification.txt",
+      "plans/evidence/closeout/20261128T011610Z-03/raw/06-independent-review-boundary.txt",
+      "plans/evidence/closeout/20261128T011610Z-03/raw/07-final-state.txt"
+    ],
+    "post_index_tail_identity": "outer repair Git commit and tree only",
+    "signed_root_manifest": false,
+    "independent_formal_verify": false
+  },
+  "commands_file": "commands.txt",
+  "artifact_refs_file": "artifact-paths.txt",
+  "artifact_refs": [
+    "SHA256SUMS",
+    "artifact-paths.txt",
+    "attachments.md",
+    "commands.txt",
+    "execution-heads.json",
+    "exit-review.md",
+    "known-issues.md",
+    "manifest.json",
+    "raw/00-pre-repair-state.txt",
+    "raw/01-environment.txt",
+    "raw/02-archive-identity.txt",
+    "raw/03-preflight.txt",
+    "raw/04-negative-control.txt",
+    "raw/05-final-verification.txt",
+    "raw/06-independent-review-boundary.txt",
+    "raw/07-final-state.txt",
+    "report.md",
+    "tools/closeout_attempts.py",
+    "tools/closeout_check.py",
+    "tools/closeout_checks.py",
+    "tools/closeout_config.py",
+    "tools/closeout_heads.py",
+    "tools/closeout_logs.py",
+    "tools/closeout_negative.py",
+    "tools/markdown_check.py",
+    "tools/run_stage.sh",
+    "verify-report.md"
+  ],
+  "state": "executed",
+  "result": "pass",
+  "result_scope": "Repository documentation/archive replay only. The real official environment, archive, preflight, negative-control/index, final-verification, independence-boundary, PRE-COMMIT and final-stage sequence passed; this is not formal T/E/Gate evidence and makes no product, GA, gate or release-validation claim.",
+  "run_valid": true,
+  "current_evidence_valid": true,
+  "validity_scope": "run_valid=true and current_evidence_valid=true are based on the fresh sealed current attempts, execution heads generated by real finishes, the verified 59-entry index, and exact final staging of 28 paths (evidence README + 27 run paths) with 6 tracked + 1 untracked concurrent paths left unstaged. Historical legacy attempts remain legacy_unverified and all failures are preserved. External independent acceptance, historical raw05 reconstruction, product build/tests, M0, T/E/Gates, GA and release remain excluded; repair commit/tree and external independent review remain pending.",
+  "stale": false,
+  "freeze_rule": "All final documentation and tool edits precede raw03. raw04 is covered and frozen by index generation. After index generation only excluded execution-heads.json and raw05/raw06/raw07 may change; execution heads may be refreshed only by a real logged-stage finish. Any covered change requires a new full attempt from raw03 and deterministic 59-entry index regeneration.",
+  "numbering_rule": "C05 is raw05 final verification only. C06 comprises the raw06 independence boundary and raw07 PRE-COMMIT state. raw06 is not external review evidence and raw07 contains neither post-commit nor final post-restage self-evidence.",
+  "commit_boundary": "raw07 is PRE-COMMIT. The subsequent exact staging/final validation is outer console evidence; the outer Git commit and tree anchor all bytes, including index exclusions. No repair commit hash is self-embedded."
+}

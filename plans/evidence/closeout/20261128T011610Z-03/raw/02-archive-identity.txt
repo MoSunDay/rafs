@@ -1,0 +1,68 @@
+attempt=1
+stage=archive
+started_at_utc=2026-11-28T01:24:29Z
+$ python3 plans/evidence/closeout/20261128T011610Z-03/tools/closeout_check.py gate raw/01-environment.txt
+gate_result=PASS
+command_exit_status=0
+tested_snapshot=fbc8015f8ec1ed7d588a2e70d3704447dbd76927
+original_archive_commit=0744e726be79239923d279cfbb73f206a0ff241d
+previous_correction_commit=5018db914e113416266e19d37b4b0aed4e9bd1e5
+repair_base=5018db914e113416266e19d37b4b0aed4e9bd1e5
+historical_raw05=20261127T133742Z-02/raw/05-final-verification.txt
+historical_raw05_external_log=absent
+historical_raw05_fully_recoverable=false
+$ python3 plans/evidence/closeout/20261128T011610Z-03/tools/closeout_check.py archive
+archive=20261127T122912Z-01 commit=0744e726be79239923d279cfbb73f206a0ff241d files=21
+archive=20261127T133742Z-02 commit=5018db914e113416266e19d37b4b0aed4e9bd1e5 files=15
+archive_files=36 archive_errors=0
+archive_identity_result=PASS
+command_exit_status=0
+finished_at_utc=2026-11-28T01:24:29Z
+exit_status=0
+attempt=2
+stage=archive
+started_at_utc=2026-11-28T01:28:35Z
+$ python3 plans/evidence/closeout/20261128T011610Z-03/tools/closeout_check.py gate raw/01-environment.txt
+gate_result=PASS
+command_exit_status=0
+tested_snapshot=fbc8015f8ec1ed7d588a2e70d3704447dbd76927
+original_archive_commit=0744e726be79239923d279cfbb73f206a0ff241d
+previous_correction_commit=5018db914e113416266e19d37b4b0aed4e9bd1e5
+repair_base=5018db914e113416266e19d37b4b0aed4e9bd1e5
+historical_raw05=20261127T133742Z-02/raw/05-final-verification.txt
+historical_raw05_external_log=not_supplied_to_this_repair
+historical_raw05_fully_recoverable=false
+$ python3 plans/evidence/closeout/20261128T011610Z-03/tools/closeout_check.py archive
+archive=20261127T122912Z-01 commit=0744e726be79239923d279cfbb73f206a0ff241d files=21
+archive=20261127T133742Z-02 commit=5018db914e113416266e19d37b4b0aed4e9bd1e5 files=15
+archive_files=36 archive_errors=0
+archive_identity_result=PASS
+command_exit_status=0
+finished_at_utc=2026-11-28T01:28:35Z
+exit_status=0
+attempt=3
+stage=archive
+started_at_utc=2026-11-28T03:57:10Z
+content_snapshot_sha256=c8372dcc74dcfea75c2aec569ec4ce8e48f32745b82dbd8fec3019d700d88571
+previous_attempt_sha256=73bd241530cef813b5fa597423f62d148e4accaa72f73c551c4458ff2fd8b46a
+inputs=raw/01-environment.txt:2:fbdfe1c368b795645cc69c6d54ca35e9f949e6c59bb94c8bb2dcbe49bb4d2ae7
+index_sha256=none
+$ python3 plans/evidence/closeout/20261128T011610Z-03/tools/closeout_check.py gate raw/01-environment.txt
+gate_result=PASS
+command_exit_status=0
+tested_snapshot=fbc8015f8ec1ed7d588a2e70d3704447dbd76927
+original_archive_commit=0744e726be79239923d279cfbb73f206a0ff241d
+previous_correction_commit=5018db914e113416266e19d37b4b0aed4e9bd1e5
+repair_base=5018db914e113416266e19d37b4b0aed4e9bd1e5
+historical_raw05=20261127T133742Z-02/raw/05-final-verification.txt
+historical_raw05_external_log=not_supplied_to_this_repair
+historical_raw05_fully_recoverable=false
+$ python3 plans/evidence/closeout/20261128T011610Z-03/tools/closeout_check.py archive
+archive=20261127T122912Z-01 commit=0744e726be79239923d279cfbb73f206a0ff241d files=21
+archive=20261127T133742Z-02 commit=5018db914e113416266e19d37b4b0aed4e9bd1e5 files=15
+archive_files=36 archive_errors=0
+archive_identity_result=PASS
+command_exit_status=0
+finished_at_utc=2026-11-28T03:57:10Z
+attempt_sha256=6f5e6fa2d292e07509b29d52aff5b7f616223145e503b537ea6868e81d3a9217
+exit_status=0

@@ -1,0 +1,141 @@
+attempt=1
+stage=verify
+started_at_utc=2026-11-28T01:31:11Z
+$ python3 plans/evidence/closeout/20261128T011610Z-03/tools/closeout_check.py gate raw/03-preflight.txt
+gate_result=PASS
+command_exit_status=0
+$ python3 plans/evidence/closeout/20261128T011610Z-03/tools/closeout_check.py gate raw/04-negative-control.txt
+gate_result=PASS
+command_exit_status=0
+$ python3 plans/evidence/closeout/20261128T011610Z-03/tools/closeout_check.py verify
+markdown_files=31
+local_links_checked=364
+fragments_checked=105
+errors=0
+markdown_check_result=PASS
+new_files=20 expected_new=20 exclusions=4
+frozen_index_paths=53 path_errors=0
+archive=20261127T122912Z-01 commit=0744e726be79239923d279cfbb73f206a0ff241d files=21
+archive=20261127T133742Z-02 commit=5018db914e113416266e19d37b4b0aed4e9bd1e5 files=15
+archive_files=36 archive_errors=0
+json_manifests=3 manifest_errors=0
+text_files=21 whitespace_errors=0
+common_errors=0
+raw=raw/03-preflight.txt latest_exit_zero=True
+raw=raw/04-negative-control.txt latest_exit_zero=True
+index_entries=53 expected=53 index_errors=0
+verification_result=PASS
+command_exit_status=0
+finished_at_utc=2026-11-28T01:31:12Z
+exit_status=0
+attempt=2
+stage=verify
+started_at_utc=2026-11-28T04:00:18Z
+content_snapshot_sha256=0b4192b05397255460ca39dd226af2bdb1dbf1963e3e65e93ebc9fbf3218d7d6
+previous_attempt_sha256=299e091e7b611499b716f5851374c096f873473529920b6bb6869abe67d1914e
+inputs=raw/03-preflight.txt:5:0d4400ad56829246bb0b16b260a153a007263669c4f46a0ee3e977e84722f299,raw/04-negative-control.txt:2:76c4dee080e409b45638e78715a8a063bba3e07394ea3948c5769444dacde01f
+index_sha256=aad8b8a5ef2a4d5585dd400de72fbf519b14fe6e23c14453a622edd110454272
+$ python3 plans/evidence/closeout/20261128T011610Z-03/tools/closeout_check.py gate raw/03-preflight.txt
+gate_result=PASS
+command_exit_status=0
+$ python3 plans/evidence/closeout/20261128T011610Z-03/tools/closeout_check.py gate raw/04-negative-control.txt
+gate_result=PASS
+command_exit_status=0
+$ python3 plans/evidence/closeout/20261128T011610Z-03/tools/closeout_check.py verify
+markdown_files=31
+local_links_checked=372
+fragments_checked=105
+errors=0
+markdown_check_result=PASS
+new_files=27 expected_new=27 exclusions=5
+frozen_index_paths=59 path_errors=0
+archive=20261127T122912Z-01 commit=0744e726be79239923d279cfbb73f206a0ff241d files=21
+archive=20261127T133742Z-02 commit=5018db914e113416266e19d37b4b0aed4e9bd1e5 files=15
+archive_files=36 archive_errors=0
+json_manifests=3 manifest_errors=0
+text_files=28 whitespace_errors=0
+common_errors=0
+raw=raw/03-preflight.txt validation_errors=0 attempt=5 attempt_sha256=0d4400ad56829246bb0b16b260a153a007263669c4f46a0ee3e977e84722f299 content_snapshot_sha256=0b4192b05397255460ca39dd226af2bdb1dbf1963e3e65e93ebc9fbf3218d7d6 index_sha256=none
+raw_legacy_unverified=raw/03-preflight.txt legacy_attempts=3 legacy_history_sha256=6f5853214c910ad4dfed4f01dc3f4a9c44e2073ae0e73cdb5f1bc68382e7a1e0
+raw=raw/04-negative-control.txt validation_errors=0 attempt=2 attempt_sha256=76c4dee080e409b45638e78715a8a063bba3e07394ea3948c5769444dacde01f content_snapshot_sha256=0b4192b05397255460ca39dd226af2bdb1dbf1963e3e65e93ebc9fbf3218d7d6 index_sha256=none
+raw_legacy_unverified=raw/04-negative-control.txt legacy_attempts=1 legacy_history_sha256=0ce6cba6ccb83abd41f7f6f28fec78807950207db84927f993e1bf6f7478c674
+index_entries=59 expected=59 index_errors=0
+verification_result=PASS
+command_exit_status=0
+finished_at_utc=2026-11-28T04:00:19Z
+attempt_sha256=68f893fb0b45bb5cb2e5339eb7464d2578de48a92a35851e84e21c60e541acfd
+exit_status=0
+attempt=3
+stage=verify
+started_at_utc=2026-11-28T04:11:25Z
+content_snapshot_sha256=4535fcd7a5d0c942bea8d10d074811da00000f0e6da9d6e71a72d20e02541ed1
+previous_attempt_sha256=68f893fb0b45bb5cb2e5339eb7464d2578de48a92a35851e84e21c60e541acfd
+inputs=raw/03-preflight.txt:6:2bd44949f533627bb55cccff4e9c8359ba3a60ab8cd4180988d704ee1e4acd02,raw/04-negative-control.txt:3:cde92b6c8ee92169c3ecade73c58defea0fb33b569298d8d93b587227949f3ad
+index_sha256=bd6c0e72f5adb9d28533d260d4524f2a3eb9aa06edcabd2fedd88c3cfac18397
+$ python3 plans/evidence/closeout/20261128T011610Z-03/tools/closeout_check.py gate raw/03-preflight.txt
+gate_result=PASS
+command_exit_status=0
+$ python3 plans/evidence/closeout/20261128T011610Z-03/tools/closeout_check.py gate raw/04-negative-control.txt
+gate_result=PASS
+command_exit_status=0
+$ python3 plans/evidence/closeout/20261128T011610Z-03/tools/closeout_check.py verify
+markdown_files=31
+local_links_checked=371
+fragments_checked=105
+errors=0
+markdown_check_result=PASS
+new_files=27 expected_new=27 exclusions=5
+frozen_index_paths=59 path_errors=0
+archive=20261127T122912Z-01 commit=0744e726be79239923d279cfbb73f206a0ff241d files=21
+archive=20261127T133742Z-02 commit=5018db914e113416266e19d37b4b0aed4e9bd1e5 files=15
+archive_files=36 archive_errors=0
+json_manifests=3 manifest_errors=0
+text_files=28 whitespace_errors=0
+common_errors=0
+raw=raw/03-preflight.txt validation_errors=0 attempt=6 attempt_sha256=2bd44949f533627bb55cccff4e9c8359ba3a60ab8cd4180988d704ee1e4acd02 content_snapshot_sha256=4535fcd7a5d0c942bea8d10d074811da00000f0e6da9d6e71a72d20e02541ed1 index_sha256=none
+raw_legacy_unverified=raw/03-preflight.txt legacy_attempts=3 legacy_history_sha256=6f5853214c910ad4dfed4f01dc3f4a9c44e2073ae0e73cdb5f1bc68382e7a1e0
+raw=raw/04-negative-control.txt validation_errors=0 attempt=3 attempt_sha256=cde92b6c8ee92169c3ecade73c58defea0fb33b569298d8d93b587227949f3ad content_snapshot_sha256=4535fcd7a5d0c942bea8d10d074811da00000f0e6da9d6e71a72d20e02541ed1 index_sha256=none
+raw_legacy_unverified=raw/04-negative-control.txt legacy_attempts=1 legacy_history_sha256=0ce6cba6ccb83abd41f7f6f28fec78807950207db84927f993e1bf6f7478c674
+index_entries=59 expected=59 index_errors=0
+verification_result=PASS
+command_exit_status=0
+finished_at_utc=2026-11-28T04:11:26Z
+attempt_sha256=139fd29a0e46e2f8e165035250ddedcf211e8c41951346f4f89095c75580a2ca
+exit_status=0
+attempt=4
+stage=verify
+started_at_utc=2026-11-28T04:45:14Z
+content_snapshot_sha256=55b1c593131280ab5253ea02956f3457476b72e63079b99e0a9e3fce3e7eb1d8
+previous_attempt_sha256=139fd29a0e46e2f8e165035250ddedcf211e8c41951346f4f89095c75580a2ca
+inputs=raw/03-preflight.txt:7:5ba141ed787687a5f3e9f8732d0bf0452ea93a8c2fe328bcb0c175fbe59590b6,raw/04-negative-control.txt:4:bedec53f5dbec77b254ed21b1d35681702587426de4146309c757228c192c813
+index_sha256=836167986cf8ca25b9f0cdc2b112cb9236b8c782119b9c61968da589f76df57b
+$ python3 plans/evidence/closeout/20261128T011610Z-03/tools/closeout_check.py gate raw/03-preflight.txt
+gate_result=PASS
+command_exit_status=0
+$ python3 plans/evidence/closeout/20261128T011610Z-03/tools/closeout_check.py gate raw/04-negative-control.txt
+gate_result=PASS
+command_exit_status=0
+$ python3 plans/evidence/closeout/20261128T011610Z-03/tools/closeout_check.py verify
+markdown_files=31
+local_links_checked=371
+fragments_checked=105
+errors=0
+markdown_check_result=PASS
+new_files=27 expected_new=27 exclusions=5
+frozen_index_paths=59 path_errors=0
+archive=20261127T122912Z-01 commit=0744e726be79239923d279cfbb73f206a0ff241d files=21
+archive=20261127T133742Z-02 commit=5018db914e113416266e19d37b4b0aed4e9bd1e5 files=15
+archive_files=36 archive_errors=0
+json_manifests=3 manifest_errors=0
+text_files=28 whitespace_errors=0
+common_errors=0
+raw=raw/03-preflight.txt validation_errors=0 attempt=7 attempt_sha256=5ba141ed787687a5f3e9f8732d0bf0452ea93a8c2fe328bcb0c175fbe59590b6 content_snapshot_sha256=55b1c593131280ab5253ea02956f3457476b72e63079b99e0a9e3fce3e7eb1d8 index_sha256=none
+raw_legacy_unverified=raw/03-preflight.txt legacy_attempts=3 legacy_history_sha256=6f5853214c910ad4dfed4f01dc3f4a9c44e2073ae0e73cdb5f1bc68382e7a1e0
+raw=raw/04-negative-control.txt validation_errors=0 attempt=4 attempt_sha256=bedec53f5dbec77b254ed21b1d35681702587426de4146309c757228c192c813 content_snapshot_sha256=55b1c593131280ab5253ea02956f3457476b72e63079b99e0a9e3fce3e7eb1d8 index_sha256=none
+raw_legacy_unverified=raw/04-negative-control.txt legacy_attempts=1 legacy_history_sha256=0ce6cba6ccb83abd41f7f6f28fec78807950207db84927f993e1bf6f7478c674
+index_entries=59 expected=59 index_errors=0
+verification_result=PASS
+command_exit_status=0
+finished_at_utc=2026-11-28T04:45:14Z
+attempt_sha256=8aa807c86d9dc6ecb2d54941c8cf63258b795760176c18cbe902d4592c54af0a
+exit_status=0

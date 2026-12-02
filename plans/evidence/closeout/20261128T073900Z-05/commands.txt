@@ -1,0 +1,21 @@
+Fresh closeout replay commands; working directory: /root/rafs
+Schema: closeout-fresh-run-v1. Never commit; preserve existing edits and all old run bytes.
+Start at Git HEAD 5018db914e113416266e19d37b4b0aed4e9bd1e5 with the finalized source bytes and an empty staged set.
+The captured starting state and exact old-run hashes are in raw/00-pre-repair-state.txt.
+
+python3 plans/evidence/closeout/20261128T011610Z-03/tools/closeout_check.py new-run 20261128T073900Z-05
+RUN=plans/evidence/closeout/20261128T073900Z-05
+bash "$RUN/tools/run_stage.sh" environment
+bash "$RUN/tools/run_stage.sh" archive
+bash "$RUN/tools/run_stage.sh" preflight
+bash "$RUN/tools/run_stage.sh" negative
+bash "$RUN/tools/run_stage.sh" index
+bash "$RUN/tools/run_stage.sh" verify
+bash "$RUN/tools/run_stage.sh" review
+bash "$RUN/tools/run_stage.sh" precommit
+python3 "$RUN/tools/closeout_check.py" final --before-stage
+bash "$RUN/tools/run_stage.sh" stage
+python3 "$RUN/tools/closeout_check.py" final --staged
+
+The stage command adds only the declared README, uncommitted lineage and new-run paths.
+No command advances T/E/Gates, invokes git commit, or creates an external reviewer/anchor.

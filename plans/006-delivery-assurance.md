@@ -2,7 +2,7 @@
 
 > **状态：规划草案/G0待评审**
 > **适用范围：** M0—M6、全部交付制品、测试与恢复环境、参考及真实 agent、发布与运维交接。
-> **结果声明：** 本文只建立可验证的交付条件，不预先保证任何实测结果，也不表示 G0、GA 或任何任务已经通过。
+> **结果声明：** 本文只建立可验证的交付条件，不预先保证任何实测结果，也不表示 G0、GA 或任何任务已经通过。当前基线保持 T/E 0/27、G 0/7、release not ready、G0 blocked。
 
 ## 1. 权威边界与基线链接
 
@@ -10,11 +10,11 @@
 
 - 需求与量化契约：[001](001-requirements-and-contracts.md)；原生路径、格式与持久化设计：[002](002-architecture-and-journal.md)。
 - 韧性与恢复：[003](003-resilience-and-recovery.md)；快照、时间旅行与回滚：[004](004-snapshot-and-time-travel.md)。
-- 性能、三档重测与发布：[005](005-performance-and-release.md)；证据目录及登记状态：[evidence](evidence/README.md)。
+- 性能、三档重测与发布候选：[005](005-performance-and-release.md)；同一 RC 生产等价、受控放量与 GA：[007](007-production-equivalence-and-rollout.md)（由 T02 冻结、T04 批准）；证据目录及登记状态：[evidence](evidence/README.md)。
 - 适用决策：[ADR-001 原生路径](adr/001-linux-native-and-fuse.md)、[ADR-002 格式/WAL](adr/002-on-disk-format-and-wal.md)、[ADR-003 韧性](adr/003-resilience-and-recovery.md)。
 - 适用决策：[ADR-004 快照](adr/004-cow-snapshot-lifecycle.md)、[ADR-005 回滚](adr/005-time-travel-and-rollback.md)、[ADR-006 性能/发布](adr/006-performance-and-release-gates.md)。
 
-领域计划继续拥有算法和专项阈值；本契约拥有资源、独立性、追踪、证据可信度、供应链、运维交接和签署规则。发现冲突时不得选用较宽松口径，必须登记阻塞异议，经 T04 影响分析、适用 ADR 修订和原签署角色重审后才能执行。
+领域计划继续拥有算法和专项阈值；本契约拥有资源、独立性、追踪、证据可信度、供应链、运维交接和签署规则。007 拥有 G6 后的生产等价 manifest、P-* 生产入场、受控 cohort/批次、REL-01/02/03 与 GA 五类授权，但不新增或替代 Gate。发现冲突时不得选用较宽松口径，必须登记阻塞异议，经 T04 影响分析、适用 ADR 修订和原签署角色重审后才能执行。
 
 ### 1.1 不可预先承诺的结果与范围变更
 
@@ -24,6 +24,9 @@
 4. 削弱原生路径、五类核心负载或 Direct、默认安全配置、异盘备份/恢复、真实 agent 任一项，立即使原 GA/G6 结论及继承它的发布建议失效。
 5. 前项只能以明确的新名称做“受限发布”，重新标明未验证能力和禁用场景；不得沿用原 GA/G6 名称、原目标已交付表述或原证据作完整能力宣传。
 6. 非削弱性变更也须重验受影响门禁；任何变更均不得把强制项改标可选/N/A 来取得通过率。
+7. Gate 只能按 G0→G1→G2→G3→G4→G5→G6 依序通过，不得跳跃或合并；E02 预基线协议签署必须先于 T03 首个正式基线轮次。005 第 8 节 A 阶段探索运行和早期探针标 `formal_evidence=false`，不得推进任何 T/E/Gate，但失败仍须 FIX、复验及 stale 闭环。
+8. 支持 Gate 的正式证据须标 `formal_evidence=true`，同时满足 `state=executed`、`result=pass`、`run_valid=true`、`stale=false` 四条件并签署完整；缺一即不支持退出。
+9. G6 通过不等于 GA，只取得 007 生产入场申请资格；GA 必须完成同一 RC 的 REL-01/02、受控放量和 REL-03 五类授权，且这些未来运行不反向成为 G6 前置。
 
 ## 2. G0 资源落实附件（R01—R12）
 
@@ -44,6 +47,8 @@ E02 建立受控 `g0-resource-appendix`，E04 附最终确认版本和根散列�
 | R11 原生崩溃环境 | 独占物理主机/盘 ID、内核/config、硬 reset/掉电能力、带外控制台 ID、日志采集与安全授权 | 实测 reset 和带外日志可取；控制台不依赖受测根盘，故障注入不得误指业务盘 |
 | R12 第二故障域 | 独立介质、控制器、供电、主机、机房、网络、凭据托管引用、容量、责任人 UID、最迟可用日 | G0 有约束力预留单逐项证明故障域独立；G6 由 E24/E25 实测，纸面预留不等于恢复通过 |
 
+007 的受控放量与 GA 不新增资源类别：R03/R04 须包含生产批次、观察、独立评审和五类 GA 授权的真实人员与容量，R05 纳入 cohort/批次/REL 关键路径，R07/R10/R11/R12 纳入扩批、复测、证据和回退/恢复余量。全部值待获授权角色实际签署；本文不预填比例、日程、时长或阈值，空缺仍阻塞 T04/G0。
+
 ### 2.1 容量算法与具名口径
 
 - 机时统一按 `H=Σ(阶段 p × S档 s × case c：n_side(p)×round(p,s,c)×[run+prepare+verify]×(1+rerun_buffer))` 估算；比较运行 `n_side=2`，仅 E03 的 ext4 单侧基线可记 `1`，并须显式标注。
@@ -55,16 +60,17 @@ E02 建立受控 `g0-resource-appendix`，E04 附最终确认版本和根散列�
 
 ## 3. Gate 独立签署契约
 
-| Gate / 证据 | 不可缺少的接受者（均为相应制品根散列上的实名 UID 签署） |
+| Gate / 证据 | 不可缺少的接受者（TODO 与本表取最严并集，均为相应制品根散列上的实名 UID 签署） |
 | --- | --- |
-| G0 / E01—E04 | 原业务 sponsor、资源负责人、独立 QA、首席架构师；并保留基线要求的可靠性、性能、运维、发布签署 |
-| G1 / E05—E08 | 独立 QA、独立内核/文件系统、可靠性、安全评审者 |
-| G2 / E09—E11 | 独立 QA、独立内核/文件系统、可靠性、安全评审者 |
-| G3 / E12—E14 | 独立 QA、独立内核/文件系统、可靠性、安全评审者 |
-| G4 / E15—E17 | 未执行该轮测试的独立性能评审者、独立 QA；正确性/发布代表核对制品和证据有效性 |
-| G5 / E18—E23 | 独立 QA、快照领域、可靠性、运维，以及 E23 的独立性能评审者 |
-| G6 / E24—E27 | 实际值班 on-call、安全、灾难恢复、真实应用负责人，以及独立 QA、原业务 sponsor、发布负责人 |
+| G0 / E01—E04 | 原业务 sponsor、资源负责人、独立 QA、首席架构师；以及正确性、性能、可靠性、恢复、安全、运维、供应链、发布角色 |
+| G1 / E05—E08 | 独立 QA、独立内核/文件系统、格式、可靠性、安全、构建供应链评审者 |
+| G2 / E09—E11 | 独立 QA、独立内核/文件系统、WAL、可靠性、恢复、安全、故障注入评审者 |
+| G3 / E12—E14 | 独立 QA、独立内核/文件系统、可靠性、恢复、安全、生产运维评审者 |
+| G4 / E15—E17 | 未执行该轮测试的独立性能评审者、独立 QA；正确性、发布、证据验证代表核对制品和证据有效性 |
+| G5 / E18—E23 | 独立 QA、快照领域、可靠性、生产运维，以及 E23 的独立性能、证据验证评审者 |
+| G6 / E24—E27 | 实际值班 on-call、安全、灾难恢复、真实应用负责人，以及独立 QA、原业务 sponsor、发布负责人、性能、供应链角色 |
 
+- TODO 的 Gate 退出条件与本表逐项取并集；角色名称有差异时同时保留通用领域和具体专项签署，不得解释成二选一。007 的 GA 五类授权是 G6 之后的额外签署，不能替代本表任何接受者。
 - 实现者可以提供证据和自评，但不能唯一接受自己的交付；关键变更的作者不能充当该变更的独立领域评审，QA 不得由被审任务执行者兼任。
 - 每条签署包含身份 UID、角色、UTC 时间、决定、证据根散列、审阅范围、异议及处置链接；代理签署还须引用 R04 和利益冲突复核。
 - 缺席、口头/聊天同意、只签文档标题、签署散列与受审制品不符、未处置的阻塞异议、无效运行或“有条件通过”均不通过。
@@ -89,7 +95,7 @@ E02 建立机读 `risk-dependency-register`，M0 至少每周及每次 Gate 前�
 
 ## 5. 机器可读双向追踪与变更失效
 
-E02 保存 `trace.yaml`（或等价 JSON）及目录，E04 确认 G0 计划链版本，E27 对 RC 的计划链与执行链做独立终审。单条需求—验证记录至少符合以下声明式 schema；`digest` 均为小写 SHA-256，URI 必须非空、非占位且可解析到实际受控制品。
+E02 保存 `trace.yaml`（或等价 JSON）及目录，E04 确认含 007 设计/签署/验证链接的 G0 计划链版本，E27 对 RC 的计划链与执行链做独立终审；007 后续 P-*/REL 运行另追加同一 RC 的生产执行链。单条需求—验证记录至少符合以下声明式 schema；`digest` 均为小写 SHA-256，URI 必须非空、非占位且可解析到实际受控制品。
 
 ```yaml
 schema_version: da-trace/v1
@@ -106,6 +112,7 @@ record:
   state: {enum: [planned, executed], required: true}
   run:
     run_id: {type: string, required_when: "state=executed", forbidden_when: "state=planned"}
+    formal_evidence: {type: boolean, required_when: "state=executed", forbidden_when: "state=planned"}
     artifact_refs: {type: array, item: "uri@digest", min_items: 1, required_when: "state=executed", forbidden_when: "state=planned", empty_uri_allowed: false, placeholders_allowed: false}
     result: {enum: [pass, fail, inconclusive, blocked], required_when: "state=executed", forbidden_when: "state=planned"}
     run_valid: {type: boolean, required_when: "state=executed", forbidden_when: "state=planned"}
@@ -137,18 +144,20 @@ invariants:
 ```
 
 - `fault_ids`/`case_ids` 只对确实不适用的验证为空，并须引用适用性理由；故障契约和性能需求不得借空数组断开强制 fault/case 映射。
-- G0 只强制 `requirement→design/ADR→verification(test/fault/case)→T/E` 冻结全集的计划正向索引，以及 `test_id/fault_id/case_id→requirement/T/E` 的计划反向索引；两者须能互相复算且孤儿、断链均为零，不要求任何未来验证已经运行或具有运行制品。
-- 未来验证使用 `state=planned`，省略整个 `run`；不得用空 URI、`TBD/TBC`、dummy/placeholder、示例或待生成路径、无实际内容的制品及伪造 digest 填充计划记录。`planned` 不得支持任何运行结论或运行 Gate。
-- 只有 `state=executed` 才强制 `run_id`、`artifact_refs`、`result`、`run_valid`、`stale`、`environment_manifest` 及相应执行正反向索引；此时须追加 `verification→run/artifact/result` 与 `run/artifact→verification/requirement` 索引，且无制品运行、孤儿运行/制品、失效链接/散列均为零。
-- 支持 Gate 的记录必须同时满足 `state=executed`、`result=pass`、`run_valid=true`、`stale=false`；planned、fail、无结论、阻塞和无效运行保留在索引中但不得计为通过，也不允许仅检查 Markdown 链接存在。
-- T02 在 E02 写入 `protocol_freeze`，含协议版本/散列、目标全集、实际签署 UID 和 UTC；其签署时间必须早于 E03 首个正式基线轮次，防止看结果改协议。
-- T04/E04 对预基线冻结、六份 ADR、资源和计划链追踪做最终 G0 确认；若评审改变协议，新增 E02 冻结版本，将相关 E03 标 stale，重跑后再签署 E04。
+- G0 只强制 `requirement→design/ADR→verification(test/fault/case)→T/E` 冻结全集的计划正向索引，以及 `test_id/fault_id/case_id→requirement/T/E` 的计划反向索引；两者须能互相复算且孤儿、断链均为零，不要求 G0 之后的未来验证已经运行或具有运行制品，但 G0 自身的 E01—E04 不属于此类未来映射。
+- 仅 G0 之后的未来验证映射可使用 `state=planned`，并省略整个 `run`；不得用空 URI、`TBD/TBC`、dummy/placeholder、示例或待生成路径、无实际内容的制品及伪造 digest 填充计划记录。`planned` 不得支持任何运行结论或任何 Gate（包括 G0）通过，也不得推进其任务或 Gate。
+- 只有 `state=executed` 才强制 `run_id`、`formal_evidence`、`artifact_refs`、`result`、`run_valid`、`stale`、`environment_manifest` 及相应执行正反向索引；此时须追加 `verification→run/artifact/result` 与 `run/artifact→verification/requirement` 索引，且无制品运行、孤儿运行/制品、失效链接/散列均为零。005 第 8 节 A 阶段探索运行和早期风险探针必须填 `formal_evidence=false`，不得推进任何 T/E/Gate。
+- G0 自身的 E01—E04 与其他支持 Gate 的记录一样，必须已经执行并满足 `formal_evidence=true`，再同时满足正式证据四条件：`state=executed`、`result=pass`、`run_valid=true`、`stale=false`，并具备完整签署；planned、formal_evidence=false、fail、无结论、阻塞和无效运行保留在索引中但不得计为通过，也不允许仅检查 Markdown 链接存在。
+- T02 在 E02 写入 `protocol_freeze`，含 005/006/007 协议版本/散列、目标全集、007 待真实签署字段的实值与签署、实际签署 UID 和 UTC；其签署时间必须早于 E03 首个正式基线轮次，防止看结果改协议。
+- T04/E04 对预基线冻结、六份 ADR、006、007、资源和计划链追踪做最终 G0 确认；007 的 manifest/P-*/REL、cohort/批次/观察/最小样本、暂停/回退和 GA 五类授权必须映射至既有 T/E。若评审改变协议，新增 E02 冻结版本，将相关 E03 标 stale，重跑后再签署 E04。
 - 任一变更先填写第 7.2 节影响表，再更新追踪、stale 边和替代关系；禁止删除旧记录或把新结果拼到旧 run_id。
-- E27 由未编写追踪表的独立终审者对最终 RC 重跑完整性与反向抽查：按冻结目标全集及适用性确定的全部应有验证均须 `state=executed`、`result=pass`、`run_valid=true`、`stale=false`，RC 必需集合中 planned 为零，且 `verification→run→artifact/result→T/E→requirement` 双向闭环，无空 URI、占位制品或失效散列；签署最终报告，但不替代各 E 的领域结论。
+- E27 由未编写追踪表的独立终审者对最终 RC 重跑完整性与反向抽查：按冻结目标全集及适用性确定的全部应有验证均须 `formal_evidence=true`、`state=executed`、`result=pass`、`run_valid=true`、`stale=false`，RC 必需集合中 planned 为零，且 `verification→run→artifact/result→T/E→requirement` 双向闭环，无空 URI、占位制品或失效散列；签署最终报告，但不替代各 E 的领域结论，也不替代 007 的后续生产运行。
 
 ## 6. 统一量化质量协议
 
-T02 在 E02 冻结 `quality_protocol_version`，T04 在 E04 批准；后续所有 T 使用同一版本或显式失效重跑。性能统计、S 档和重测另严格服从 [005](005-performance-and-release.md) 与 ADR-006，本契约不降低其门槛。
+T02 在 E02 冻结 `quality_protocol_version`，T04 在 E04 批准；后续所有 T 使用同一版本或显式失效重跑。性能统计、S 档和重测另严格服从 [005](005-performance-and-release.md) 与 ADR-006，本契约不降低其门槛：每个 case 单独判定且至少有 7 个有效独立轮，有 ext4 配对时以中位数和双侧 95% CI 为口径；M0 必须在执行前冻结 `N>=10000` 次 paired bootstrap（可冻结更多），执行后不得降低重采样次数或操纵统计口径。CI 跨门槛为无结论且阻塞，无等价 ext4 的专项不虚构比值，不得以总平均、追加样本或其他 case 掩盖。
+
+007 的 cohort/batch/观察/最小样本和每批检查纳入本协议版本；实际比例、日程、时长、RPO/RTO、S1/S2 与阈值只接受获授权角色的真实签署输入，不由计划文本预填。
 
 | 协议域 | T02 必须冻结且逐次留证的字段 |
 | --- | --- |
@@ -196,7 +205,7 @@ T02 在 E02 冻结 `quality_protocol_version`，T04 在 E04 批准；后续所�
 | 制品或签名变化 | 原安装/回退验证 stale，重新绑定 digest、SBOM/provenance、验签和同一 RC 回归 |
 | 纯文档 | 可由正确性、性能、发布独立评审共同证明运行无关后例外；保存 diff、理由、签署和三份身份 |
 
-所有 stale 证据不得支持任何后续 Gate，历史通过结论只作审计保留；性能证据另无条件遵守 005 第 8 节的三档全量重测，不得以本表较窄范围或局部补跑替代。
+所有 stale 证据不得支持任何后续 Gate、P-* 或 REL，历史通过结论只作审计保留；性能证据另无条件遵守 005 第 8 节的三档全量重测，不得以本表较窄范围或局部补跑替代。失败、无结论、阻塞或 stale 必须在当前阶段建立六字段完整的 FIX-Mx-序号，关联原 run/artifact、change_id/supersedes、根因、修复和复验；原 FIX 与异议关闭、受影响 Gate 重签前不得前进。007 的批次失败还须暂停扩批并按其第 7 节重新入场，旧失败记录不得删除或覆盖。
 
 ## 8. 构建供应链与代码安全
 
@@ -276,8 +285,8 @@ E27 逐类注入代表性故障，保存触发、发送、接收/ paging、确�
 
 | 任务 / 证据 | 本契约的可验收责任 | Gate |
 | --- | --- | --- |
-| [T02](TODO.md#t02) / [E02](evidence/README.md#e02) | 冻结质量/性能预基线协议、追踪/schema、资源附件、风险依赖、威胁模型、RBAC、告警和密钥流程，保存受控实际 UID | G0 |
-| [T04](TODO.md#t04) / [E04](evidence/README.md#e04) | 最终批准协议、六份 ADR、R01—R12、独立签署及 stale 重跑，确认公开角色与受控具名映射一致 | G0 |
+| [T02](TODO.md#t02) / [E02](evidence/README.md#e02) | 冻结质量/性能预基线协议、007 候选协议及真实签署输入、追踪/schema、资源附件、风险依赖、威胁模型、RBAC、告警和密钥流程，保存受控实际 UID | G0 |
+| [T04](TODO.md#t04) / [E04](evidence/README.md#e04) | 最终批准协议、六份 ADR、006/007、R01—R12、007 的 P-*/REL/GA 追踪、独立签署及 stale 重跑，确认公开角色与受控具名映射一致 | G0 |
 | [T05](TODO.md#t05) / [E05](evidence/README.md#e05) | 双空环境一致构建、SBOM/provenance、漏洞 triage、内核/用户态签名哈希和制品留存/验签入口 | G1 |
 | [T08](TODO.md#t08) / [E08](evidence/README.md#e08) | 通用测试全集、flags/操作映射、N/A 与零点容差、动态检测自检、RBAC 负向测试及独立复跑 | G1 |
 | [T17](TODO.md#t17) / [E17](evidence/README.md#e17) | 原生五类负载/Direct/默认安全独立性能复核、制品一致性、统计复算和无结论阻塞 | G4 |
@@ -287,13 +296,15 @@ E27 逐类注入代表性故障，保存触发、发送、接收/ paging、确�
 
 ## 12. G0—G6 交付保障检查表
 
-以下检查追加到各阶段现有 `exit-review.md` 的“交付保障”小节，由阶段负责人汇总、独立 QA 核验；**不是新增 Gate**。G0 计划项只填写受控计划 URI@digest、评审结论和签署 UID，`state=planned` 不要求 run_id 或运行制品；G1—G6 支持运行 Gate 的每项均须 `state=executed`，填写非空且非占位的证据 URI@digest、run_id、result、run_valid、stale 和签署 UID。强制项未勾选、N/A、stale、运行无效、仍为 planned 或链接无效均维持原 Gate 不通过；G0 不因 planned 尚无运行信息而失败。
+以下检查追加到各阶段现有 `exit-review.md` 的“交付保障”小节，由阶段负责人汇总、独立 QA 核验；**不是新增 Gate**。G0 自身的 E01—E04 与 G1—G6 支持运行 Gate 的每项均须 `formal_evidence=true`、`state=executed`、`result=pass`、`run_valid=true`、`stale=false`，填写非空且非占位的证据 URI@digest、run_id 和签署 UID；`state=planned` 不能通过任何 Gate。G0 中仅 G0 之后的未来验证及 007 的 P-*/REL 计划映射可为 `state=planned`，只填写受控计划 URI@digest、评审结论和签署 UID，不要求 run_id、formal_evidence 或运行制品；这些未来映射不阻塞 G0，但不得推进其各自 Gate，也不得替代 E01—E04 的当前正式证据。强制项未勾选、N/A、stale、运行无效、仍为 planned、formal_evidence=false 或链接无效均维持原 Gate 不通过；G0 自身 E01—E04 任一项为 planned 或缺少上述闭环即保持 G0 blocked。007 的 P-*/REL 是 G6 后检查与记录，不是新增 Gate。
 
 ### G0：可执行资源与冻结基线
 
+- [ ] G0 自身的 E01—E04 均已实际执行，且各自 `formal_evidence=true`、`state=executed`、`result=pass`、`run_valid=true`、`stale=false` 并签署完整；任一项仍为 planned、无效、未通过或 stale 均保持 G0 blocked。
 - [ ] E02/E04 的 R01—R12 均有实际 UID、资产预留、投入/容量、关键路径、最迟日和缓冲，第二故障域具备约束力预留。
-- [ ] E02 协议冻结早于 E03，T04/E04 最终批准；目标全集、分母、种子、fault/fuzz/长稳口径无空缺。
-- [ ] `requirement→design/ADR→verification(test/fault/case)→T/E` 冻结全集的计划正反向索引零孤儿/断链；未来验证均为 `state=planned`，未要求或伪造 run_id、artifact_refs、result 和运行制品，且未支持任何运行 Gate。
+- [ ] E02 协议冻结早于 T03 首个正式基线轮次及 E03，T04/E04 最终批准；005/006/007 目标全集、分母、种子、fault/fuzz/长稳口径无空缺。
+- [ ] 007 已由 T02 冻结、T04 正式批准；同一 RC manifest、P-*、cohort/批次/观察/最小样本、每批检查、暂停及软件/数据回退、REL-01/02/03 和 GA 五类授权均有真实签署输入及追踪落点，无虚构人员、比例、日程、时长、RPO/RTO、S1/S2 或阈值。
+- [ ] `requirement→design/ADR→verification(test/fault/case)→T/E` 冻结全集的计划正反向索引零孤儿/断链；仅 G0 之后的未来验证映射为 `state=planned`，未要求或伪造 run_id、artifact_refs、result 和运行制品，且未支持或推进任何 Gate。
 - [ ] 风险、依赖、威胁模型、RBAC、告警、密钥和审计策略均有测试/T/E 计划映射。
 - [ ] 第 3 节 G0 签署完整，所有阻塞异议已关闭；无计划文本被当作实测通过。
 
@@ -309,7 +320,7 @@ E27 逐类注入代表性故障，保存触发、发送、接收/ paging、确�
 - [ ] E09—E11 的所有强制 fault 实际命中，失败/无效/无结论未计入通过，独立干净环境复验和 fsck/数据校验闭环有效。
 - [ ] 内核、可靠性和安全签署覆盖实际制品；任何持久性违约、panic/oops 或未解释动态报告均未被残余风险接受。
 
-### G3：损坏处置与特权操作受控
+### G3：本地韧性与损坏恢复
 
 - [ ] E12—E14 的损坏、检测、隔离、修复/不可恢复结论可复算，数据损坏和强制用例失败均有修复及重验链。
 - [ ] repair/salvage/RW 恢复的 RBAC、双人批准、独立追加审计及审计不可用失败关闭有实际负向证据。
@@ -317,12 +328,12 @@ E27 逐类注入代表性故障，保存触发、发送、接收/ paging、确�
 ### G4：原生性能独立结论
 
 - [ ] E15—E17 使用同一验签制品、非插桩内核和冻结协议，五类核心负载、Direct、默认安全及完整校验无缺口。
-- [ ] 独立性能人员完成逐轮统计复算和关键最好/最差场景复跑；无结论或明确失败未被平均数、FUSE 或参考数据掩盖。
+- [ ] 独立性能人员完成逐轮统计复算和关键最好/最差场景复跑；每 case 至少有 7 个有效独立轮，配对 case 以中位数、双侧 95% CI 和 M0 执行前冻结的 `N>=10000` 次 paired bootstrap（可冻结更多，执行后不得降低重采样次数或操纵统计口径）判定，CI 跨门槛为无结论且阻塞；无结论或明确失败未被平均数、FUSE、绝对专项或参考数据掩盖。
 
 ### G5：快照运维与三档重测
 
 - [ ] E18—E23 的快照/rollback/retention 权限与审计通过，可靠性、运维和快照领域接受实际故障矩阵。
-- [ ] E23 的 S0/S1/S2 来自同一最终制品且无 stale；共享变化已按 005 全量重跑，性能内核与插桩内核未混用。
+- [ ] E23 的 S0/S1/S2 来自同一最终制品且无 stale；共享变化已按 005 全量重跑，性能内核与插桩内核未混用；create/delete/pin/unpin/GC/scrub/history/export 及 pin/unpin×GC×scrub、history/mount/export 持有×GC×scrub 等冻结组合均逐项通过，无不进展、饥饿或持有解除后未回收。
 
 ### G6：真实恢复、真实应用与可运营发布
 
@@ -330,9 +341,10 @@ E27 逐类注入代表性故障，保存触发、发送、接收/ paging、确�
 - [ ] E26 参考与真实子结论分别通过，真实应用负责人和实际负载证据齐全；参考 only 已按规则转为重命名受限版而非原 G6。
 - [ ] E27 长稳及周期校验、golden 升级、具体旧签名制品回退、告警实送达和 on-call 恢复均完成。
 - [ ] E27 已对最终 RC 重跑静态分析，工具/规则版本、原始报告、baseline diff、抑制 triage 和独立 QA 签署均绑定同一 RC 并纳入 `verify`，新增高危发现为 0；未运行或无报告阻塞 G6。
-- [ ] E27 按冻结全集确认 RC 全部应有验证均 `state=executed`、`result=pass`、`run_valid=true`、`stale=false`，planned、空 URI、占位制品及开放制品链均为零；最终 `verify` 与计划/运行追踪双向零孤儿报告通过。
-- [ ] 实际 on-call、安全、恢复、真实应用、独立 QA、原业务 sponsor 和发布负责人签署同一 RC 根散列，所有残余风险符合第 4 节。
+- [ ] E27 按冻结全集确认 RC 全部应有验证均 `formal_evidence=true`、`state=executed`、`result=pass`、`run_valid=true`、`stale=false`，planned、空 URI、占位制品及开放制品链均为零；最终 `verify` 与计划/运行追踪双向零孤儿报告通过。
+- [ ] 实际 on-call、安全、恢复、真实应用、独立 QA、原业务 sponsor、发布负责人及性能/供应链角色按 TODO 与第 3 节最严并集签署同一 RC 根散列，所有残余风险符合第 4 节。
+- [ ] G6 结论仅标发布候选就绪，未写成 GA；007 的 P-*/REL 未来项仍为 planned，不反向要求未来制品，也未被用来跳过 Gate。GA 另须 REL-01/02 和 REL-03 五类授权，当前 release not ready。
 
 ---
 
-本文件的勾选框是待执行检查项，不是当前进度。任何 Gate 结论只能由对应 E 的原始证据、统一验证报告和独立签署共同形成。
+本文件的勾选框是待执行检查项，不是当前进度。任何 Gate 结论只能由对应 E 的原始证据、统一验证报告、正式五字段契约（`state=executed`、`result=pass`、`run_valid=true`、`stale=false`、`formal_evidence=true`）及最严并集独立签署共同形成；G6 不等于 GA，当前 T/E 0/27、G 0/7、release not ready、G0 blocked。

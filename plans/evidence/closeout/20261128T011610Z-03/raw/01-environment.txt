@@ -1,0 +1,51 @@
+attempt=1
+stage=environment
+started_at_utc=2026-11-28T01:24:29Z
+environment_scope=explicit_non_secret_only
+$ date -u +observed_at_utc=%Y-%m-%dT%H:%M:%SZ
+observed_at_utc=2026-11-28T01:24:29Z
+command_exit_status=0
+$ uname -srmo
+Linux 6.8.0-58-generic x86_64 GNU/Linux
+command_exit_status=0
+$ git --version
+git version 2.34.1
+command_exit_status=0
+$ python3 --version
+Python 3.13.3
+command_exit_status=0
+$ printf locale_override=C.UTF-8\\nworking_directory=/root/rafs\\n
+locale_override=C.UTF-8
+working_directory=/root/rafs
+command_exit_status=0
+environment_result=PASS
+finished_at_utc=2026-11-28T01:24:29Z
+exit_status=0
+attempt=2
+stage=environment
+started_at_utc=2026-11-28T03:57:10Z
+content_snapshot_sha256=c8372dcc74dcfea75c2aec569ec4ce8e48f32745b82dbd8fec3019d700d88571
+previous_attempt_sha256=6374026939554a5680b8fbccbb14754b8203d7cc78e8e06f4d5f807c025aaa95
+inputs=-
+index_sha256=none
+environment_scope=explicit_non_secret_only
+$ date -u +observed_at_utc=%Y-%m-%dT%H:%M:%SZ
+observed_at_utc=2026-11-28T03:57:10Z
+command_exit_status=0
+$ uname -srmo
+Linux 6.8.0-58-generic x86_64 GNU/Linux
+command_exit_status=0
+$ git --version
+git version 2.34.1
+command_exit_status=0
+$ python3 --version
+Python 3.13.3
+command_exit_status=0
+$ printf locale_override=C.UTF-8\\nworking_directory=/root/rafs\\n
+locale_override=C.UTF-8
+working_directory=/root/rafs
+command_exit_status=0
+environment_result=PASS
+finished_at_utc=2026-11-28T03:57:10Z
+attempt_sha256=fbdfe1c368b795645cc69c6d54ca35e9f949e6c59bb94c8bb2dcbe49bb4d2ae7
+exit_status=0

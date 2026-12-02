@@ -1,0 +1,69 @@
+{
+  "format": "closeout-execution-heads-v1",
+  "stages": {
+    "archive": {
+      "attempt_sha256": "9b2cab1fb4e571a40f6e783f15cfcba4392f4154d44284d589ae9456c4df3c2d",
+      "latest_attempt": 1,
+      "latest_attempt_kind": "sealed",
+      "legacy_attempts": 0,
+      "legacy_history_sha256": null,
+      "raw_log": "raw/02-archive-identity.txt",
+      "raw_sha256": "b6b0bfa659b469249d431805c50d88d3ef528e93c1d74fedaad3525bc8a740a1"
+    },
+    "environment": {
+      "attempt_sha256": "6b5bd545b2b6dbc35ec1196f3d7041a8a788784f993a5807b0348c039e723113",
+      "latest_attempt": 1,
+      "latest_attempt_kind": "sealed",
+      "legacy_attempts": 0,
+      "legacy_history_sha256": null,
+      "raw_log": "raw/01-environment.txt",
+      "raw_sha256": "7a9fdcc39ef98d5dff44118c2d0fad2e14ceb9907e8925fae2ef9cd0a3cd3438"
+    },
+    "negative": {
+      "attempt_sha256": "2866fd4a817d149a8aa5923a7c64129399179fd42175dc77ba7a2fe5543188bd",
+      "latest_attempt": 1,
+      "latest_attempt_kind": "sealed",
+      "legacy_attempts": 0,
+      "legacy_history_sha256": null,
+      "raw_log": "raw/04-negative-control.txt",
+      "raw_sha256": "3f05afd3b5dce5e13808cf32f8b6befbc7584bfd7a221806cf0ac9ad69115bf4"
+    },
+    "precommit": {
+      "attempt_sha256": "7e989d025a56ec118ff87a4a55918450e067ccc4ed5636b5fa9f0fad0c4816d0",
+      "latest_attempt": 1,
+      "latest_attempt_kind": "sealed",
+      "legacy_attempts": 0,
+      "legacy_history_sha256": null,
+      "raw_log": "raw/07-final-state.txt",
+      "raw_sha256": "7bf06245b1072e15ab4e1450524cabffac9f8519cfcc5ddc8e1ce6f2d533729a"
+    },
+    "preflight": {
+      "attempt_sha256": "7819636ad56d7953e6f251e51dc439f0a49941c31732555ab02c68722a7b5773",
+      "latest_attempt": 1,
+      "latest_attempt_kind": "sealed",
+      "legacy_attempts": 0,
+      "legacy_history_sha256": null,
+      "raw_log": "raw/03-preflight.txt",
+      "raw_sha256": "f88c8ab2c962a17835a72f06c7b13eba5111b1f25391a30f99a291150efcfd7c"
+    },
+    "review": {
+      "attempt_sha256": "7b31469b6c22031fa5c0783ec951a0b8e8afa5932bc4a5a61804bf2e6ee55e89",
+      "latest_attempt": 1,
+      "latest_attempt_kind": "sealed",
+      "legacy_attempts": 0,
+      "legacy_history_sha256": null,
+      "raw_log": "raw/06-independent-review-boundary.txt",
+      "raw_sha256": "fc05bc9ee7e20ca77a925e8e78ae0a365c115b54f8082b6cb5d069b8f89e66a8"
+    },
+    "verify": {
+      "attempt_sha256": "d2533d540d847690c36fb752e04cd1ce453309358cfd18bf2219ba358f40ebf1",
+      "latest_attempt": 1,
+      "latest_attempt_kind": "sealed",
+      "legacy_attempts": 0,
+      "legacy_history_sha256": null,
+      "raw_log": "raw/05-final-verification.txt",
+      "raw_sha256": "ac14bd2162d43e6cdc84658307a83ae12abf9662bf8aa3077f5499db29bfa216"
+    }
+  },
+  "trust": "internal tamper evidence only; colluding rewrite requires outer Git or an independent anchor"
+}

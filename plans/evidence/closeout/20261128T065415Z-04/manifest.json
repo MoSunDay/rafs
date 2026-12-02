@@ -1,0 +1,274 @@
+{
+  "record_type": "repository-verification-closeout-fresh-replay",
+  "schema_version": "closeout-fresh-run-v1",
+  "record_id": "CLOSEOUT-20261128T065415Z-04",
+  "run_id": "20261128T065415Z-04",
+  "created_at": "2026-11-28T06:56:53Z",
+  "working_directory": "/root/rafs",
+  "correction_of": "20261128T011610Z-03",
+  "tested_snapshot": "fbc8015f8ec1ed7d588a2e70d3704447dbd76927",
+  "original_archive_commit": "0744e726be79239923d279cfbb73f206a0ff241d",
+  "previous_correction_commit": "5018db914e113416266e19d37b4b0aed4e9bd1e5",
+  "repair_base": "5018db914e113416266e19d37b4b0aed4e9bd1e5",
+  "repair_commit": null,
+  "repair_commit_status": "pending_outer_commit",
+  "repair_tree": null,
+  "repair_tree_status": "pending_outer_commit",
+  "external_trust_anchor": null,
+  "external_trust_anchor_status": "pending_outer",
+  "pre_repair_state": {
+    "head": "5018db914e113416266e19d37b4b0aed4e9bd1e5",
+    "porcelain": "captured_in_raw00",
+    "staged_diff": false,
+    "raw_ref": "raw/00-pre-repair-state.txt"
+  },
+  "historical_raw05": {
+    "fully_recoverable": false
+  },
+  "historical_current_evidence": false,
+  "historical_archives": [
+    {
+      "run_id": "20261127T122912Z-01",
+      "archive_commit": "0744e726be79239923d279cfbb73f206a0ff241d",
+      "current_evidence_valid": false,
+      "stale": true,
+      "status": "historical_archive_only",
+      "old_pass_is_current_evidence": false
+    },
+    {
+      "run_id": "20261127T133742Z-02",
+      "archive_commit": "5018db914e113416266e19d37b4b0aed4e9bd1e5",
+      "current_evidence_valid": false,
+      "stale": true,
+      "status": "historical_archive_only",
+      "old_pass_is_current_evidence": false
+    },
+    {
+      "run_id": "20261128T011610Z-03",
+      "archive_commit": null,
+      "current_evidence_valid": false,
+      "stale": true,
+      "status": "stale_invalid_historical_source",
+      "old_pass_is_current_evidence": false
+    }
+  ],
+  "archive_baseline": {
+    "format": "closeout-fresh-run-baseline-v1",
+    "raw_ref": "raw/00-pre-repair-state.txt",
+    "comparison": "sealed archive stage plus every common/final gate"
+  },
+  "concurrent_preservation": {
+    "tracked_unstaged": [
+      "plans/003-resilience-and-recovery.md",
+      "plans/005-performance-and-release.md",
+      "plans/006-delivery-assurance.md",
+      "plans/README.md",
+      "plans/TODO.md",
+      "plans/adr/006-performance-and-release-gates.md"
+    ],
+    "untracked": [
+      "plans/007-production-equivalence-and-rollout.md"
+    ],
+    "tracked_count": 6,
+    "untracked_count": 1,
+    "rule": "Seven main-plan documents are excluded from this PASS and exact closeout staging."
+  },
+  "outer_review_scope": {
+    "status": "pending_outer",
+    "staging_paths": [
+      "plans/evidence/README.md",
+      "plans/evidence/closeout/20261128T011610Z-03/SHA256SUMS",
+      "plans/evidence/closeout/20261128T011610Z-03/artifact-paths.txt",
+      "plans/evidence/closeout/20261128T011610Z-03/attachments.md",
+      "plans/evidence/closeout/20261128T011610Z-03/commands.txt",
+      "plans/evidence/closeout/20261128T011610Z-03/execution-heads.json",
+      "plans/evidence/closeout/20261128T011610Z-03/exit-review.md",
+      "plans/evidence/closeout/20261128T011610Z-03/known-issues.md",
+      "plans/evidence/closeout/20261128T011610Z-03/manifest.json",
+      "plans/evidence/closeout/20261128T011610Z-03/raw/00-pre-repair-state.txt",
+      "plans/evidence/closeout/20261128T011610Z-03/raw/01-environment.txt",
+      "plans/evidence/closeout/20261128T011610Z-03/raw/02-archive-identity.txt",
+      "plans/evidence/closeout/20261128T011610Z-03/raw/03-preflight.txt",
+      "plans/evidence/closeout/20261128T011610Z-03/raw/04-negative-control.txt",
+      "plans/evidence/closeout/20261128T011610Z-03/raw/05-final-verification.txt",
+      "plans/evidence/closeout/20261128T011610Z-03/raw/06-independent-review-boundary.txt",
+      "plans/evidence/closeout/20261128T011610Z-03/raw/07-final-state.txt",
+      "plans/evidence/closeout/20261128T011610Z-03/report.md",
+      "plans/evidence/closeout/20261128T011610Z-03/tools/closeout_attempts.py",
+      "plans/evidence/closeout/20261128T011610Z-03/tools/closeout_body.py",
+      "plans/evidence/closeout/20261128T011610Z-03/tools/closeout_check.py",
+      "plans/evidence/closeout/20261128T011610Z-03/tools/closeout_checks.py",
+      "plans/evidence/closeout/20261128T011610Z-03/tools/closeout_config.py",
+      "plans/evidence/closeout/20261128T011610Z-03/tools/closeout_heads.py",
+      "plans/evidence/closeout/20261128T011610Z-03/tools/closeout_logs.py",
+      "plans/evidence/closeout/20261128T011610Z-03/tools/closeout_negative.py",
+      "plans/evidence/closeout/20261128T011610Z-03/tools/closeout_newrun.py",
+      "plans/evidence/closeout/20261128T011610Z-03/tools/markdown_check.py",
+      "plans/evidence/closeout/20261128T011610Z-03/tools/run_stage.sh",
+      "plans/evidence/closeout/20261128T011610Z-03/verify-report.md",
+      "plans/evidence/closeout/20261128T065415Z-04/SHA256SUMS",
+      "plans/evidence/closeout/20261128T065415Z-04/artifact-paths.txt",
+      "plans/evidence/closeout/20261128T065415Z-04/attachments.md",
+      "plans/evidence/closeout/20261128T065415Z-04/commands.txt",
+      "plans/evidence/closeout/20261128T065415Z-04/execution-heads.json",
+      "plans/evidence/closeout/20261128T065415Z-04/exit-review.md",
+      "plans/evidence/closeout/20261128T065415Z-04/known-issues.md",
+      "plans/evidence/closeout/20261128T065415Z-04/manifest.json",
+      "plans/evidence/closeout/20261128T065415Z-04/raw/00-pre-repair-state.txt",
+      "plans/evidence/closeout/20261128T065415Z-04/raw/01-environment.txt",
+      "plans/evidence/closeout/20261128T065415Z-04/raw/02-archive-identity.txt",
+      "plans/evidence/closeout/20261128T065415Z-04/raw/03-preflight.txt",
+      "plans/evidence/closeout/20261128T065415Z-04/raw/04-negative-control.txt",
+      "plans/evidence/closeout/20261128T065415Z-04/raw/05-final-verification.txt",
+      "plans/evidence/closeout/20261128T065415Z-04/raw/06-independent-review-boundary.txt",
+      "plans/evidence/closeout/20261128T065415Z-04/raw/07-final-state.txt",
+      "plans/evidence/closeout/20261128T065415Z-04/report.md",
+      "plans/evidence/closeout/20261128T065415Z-04/tools/closeout_attempts.py",
+      "plans/evidence/closeout/20261128T065415Z-04/tools/closeout_body.py",
+      "plans/evidence/closeout/20261128T065415Z-04/tools/closeout_check.py",
+      "plans/evidence/closeout/20261128T065415Z-04/tools/closeout_checks.py",
+      "plans/evidence/closeout/20261128T065415Z-04/tools/closeout_config.py",
+      "plans/evidence/closeout/20261128T065415Z-04/tools/closeout_heads.py",
+      "plans/evidence/closeout/20261128T065415Z-04/tools/closeout_logs.py",
+      "plans/evidence/closeout/20261128T065415Z-04/tools/closeout_negative.py",
+      "plans/evidence/closeout/20261128T065415Z-04/tools/closeout_newrun.py",
+      "plans/evidence/closeout/20261128T065415Z-04/tools/markdown_check.py",
+      "plans/evidence/closeout/20261128T065415Z-04/tools/run_stage.sh",
+      "plans/evidence/closeout/20261128T065415Z-04/verify-report.md"
+    ],
+    "staging_path_count": 59,
+    "evidence_readme": "plans/evidence/README.md",
+    "includes_finalized_source_tools": true,
+    "excluded_main_plan_documents": [
+      "plans/003-resilience-and-recovery.md",
+      "plans/005-performance-and-release.md",
+      "plans/006-delivery-assurance.md",
+      "plans/007-production-equivalence-and-rollout.md",
+      "plans/README.md",
+      "plans/TODO.md",
+      "plans/adr/006-performance-and-release-gates.md"
+    ]
+  },
+  "formal_evidence": false,
+  "product_verification": {
+    "build_executed": false,
+    "tests_executed": false,
+    "m0_evidence": false,
+    "build_passed": null,
+    "tests_passed": null
+  },
+  "g0_status": "blocked",
+  "release_ready": false,
+  "independence": {
+    "external_independent_review_performed": false,
+    "external_independent_review_status": "pending_outer",
+    "self_certification": false
+  },
+  "signed_root_manifest": false,
+  "independent_formal_verify": false,
+  "commands_file": "commands.txt",
+  "artifact_refs_file": "artifact-paths.txt",
+  "artifact_refs": [
+    "SHA256SUMS",
+    "artifact-paths.txt",
+    "attachments.md",
+    "commands.txt",
+    "execution-heads.json",
+    "exit-review.md",
+    "known-issues.md",
+    "manifest.json",
+    "raw/00-pre-repair-state.txt",
+    "raw/01-environment.txt",
+    "raw/02-archive-identity.txt",
+    "raw/03-preflight.txt",
+    "raw/04-negative-control.txt",
+    "raw/05-final-verification.txt",
+    "raw/06-independent-review-boundary.txt",
+    "raw/07-final-state.txt",
+    "report.md",
+    "tools/closeout_attempts.py",
+    "tools/closeout_body.py",
+    "tools/closeout_check.py",
+    "tools/closeout_checks.py",
+    "tools/closeout_config.py",
+    "tools/closeout_heads.py",
+    "tools/closeout_logs.py",
+    "tools/closeout_negative.py",
+    "tools/closeout_newrun.py",
+    "tools/markdown_check.py",
+    "tools/run_stage.sh",
+    "verify-report.md"
+  ],
+  "closeout_modules": [
+    {
+      "path": "tools/closeout_attempts.py",
+      "role": "append-only attempt lifecycle and real body execution"
+    },
+    {
+      "path": "tools/closeout_body.py",
+      "role": "lossless formal-body receipt codec"
+    },
+    {
+      "path": "tools/closeout_checks.py",
+      "role": "exact path, archive, manifest, index and staging gates"
+    },
+    {
+      "path": "tools/closeout_config.py",
+      "role": "dynamic run identity, baseline lineage and path equations"
+    },
+    {
+      "path": "tools/closeout_heads.py",
+      "role": "canonical internal execution heads"
+    },
+    {
+      "path": "tools/closeout_logs.py",
+      "role": "sealed attempt and dependency validation"
+    },
+    {
+      "path": "tools/closeout_negative.py",
+      "role": "34 isolated destructive negative controls"
+    },
+    {
+      "path": "tools/closeout_newrun.py",
+      "role": "schema-v1 safe fresh-run initializer"
+    }
+  ],
+  "integrity": {
+    "readme_count": 1,
+    "historical_archive_count": 65,
+    "original_archive_count": 21,
+    "previous_correction_count": 15,
+    "captured_archive_count": 29,
+    "archive_counts": {
+      "20261127T122912Z-01": 21,
+      "20261127T133742Z-02": 15,
+      "20261128T011610Z-03": 29
+    },
+    "new_record_file_count": 29,
+    "exclusion_count": 5,
+    "covered_new_count": 24,
+    "expected": 90,
+    "verified": 90,
+    "exclusions": [
+      "plans/evidence/closeout/20261128T065415Z-04/SHA256SUMS",
+      "plans/evidence/closeout/20261128T065415Z-04/execution-heads.json",
+      "plans/evidence/closeout/20261128T065415Z-04/raw/05-final-verification.txt",
+      "plans/evidence/closeout/20261128T065415Z-04/raw/06-independent-review-boundary.txt",
+      "plans/evidence/closeout/20261128T065415Z-04/raw/07-final-state.txt"
+    ]
+  },
+  "checks": {
+    "C04_negative_control_and_index": {
+      "verified_index_entries": 90
+    }
+  },
+  "state": "executed",
+  "result": "pass",
+  "run_valid": true,
+  "current_evidence_valid": true,
+  "stale": false,
+  "result_scope": "Archival/tool validation only; conditional on this run's sealed attempts and final staged gates, never inherited from historical PASS claims.",
+  "validity_scope": "Only this fresh run; no T/E, product Gate, GA or release evidence. Outer review, commit/tree and trust anchor remain pending.",
+  "freeze_rule": "Covered bytes are frozen by preflight and the deterministic index; excluded heads/raw05/raw06/raw07 change only through registered bodies.",
+  "commit_boundary": "raw07 is PRE-COMMIT; outer exact staging follows without commit. Introducing commit and tree cannot be self-embedded."
+}

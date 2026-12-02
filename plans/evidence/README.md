@@ -1,6 +1,7 @@
 # RAFS 证据登记册
 
 > 本文件是 **E01—E27 的证据登记册，不是测试结果**。所有槽位当前均为“待产生”；目录、命令、阈值口径和链接不证明执行、实测、门禁或发布完成。未产生证据，不代表任务完成。
+> **当前闭环状态：** T01—T27 **0/27**，E01—E27 **0/27**，G0—G6 **0/7**，G0 **blocked**，发布 **not ready**。007 的 `P-*`/`REL-*` 均为未来记录，计划、schema、模板和 `planned` 状态不得写成已执行证据。
 
 ## 治理、目录与命名
 
@@ -11,10 +12,11 @@
 
 ## 通用机器可读 schema 与最低附件
 
-- **身份与追踪：** G0 计划追踪使用机器可读 `requirement_id → design_id/ADR → verification(test_id/fault_id/case_id) → task_id/evidence_id` 双向矩阵，链接 001—006/ADR 具体条款；未来项标记 `planned`，其尚无 run/artifact 不阻塞 G0，但强制计划映射不得留空，也不要求未来 Gate 制品。已执行运行必须记录 `evidence_id`、`task_id`、`run_id`、`requirement_id[]`、`design_id[]`、`test_id[]`、`fault_id[]`、`case_id[]`、`pair_id[]`、artifact 位置/哈希、result、运行有效性（valid）及 stale，形成运行闭环；非配对任务使用空 `pair_id[]` 而非以 N/A 跳过必需验证。E27 对最终 RC 的全部应有运行核验上述闭环。
+- **身份与追踪：** G0 计划追踪使用机器可读 `requirement_id → design_id/ADR → verification(test_id/fault_id/case_id) → task_id/evidence_id` 双向矩阵，链接 001—007/ADR 具体条款；未来项标记 `planned`，其尚无 run/artifact 不阻塞 G0，但强制计划映射不得留空，也不要求未来 Gate 制品。已执行运行必须记录 `evidence_id`、`task_id`、`run_id`、`requirement_id[]`、`design_id[]`、`test_id[]`、`fault_id[]`、`case_id[]`、`pair_id[]`、artifact 位置/哈希、result、运行有效性（valid）及 stale，形成运行闭环；非配对任务使用空 `pair_id[]` 而非以 N/A 跳过必需验证。E27 对最终 RC 的全部应有运行核验上述闭环。
 - **版本与制品：** 记录制品哈希/受控位置、源码提交和 RC、构建配置、依赖锁及哈希、SBOM、工具/数据集版本、OS/内核/固件、设备身份与 epoch、mkfs/mount/feature、原生或 FUSE 路径、协议/格式/快照规格版本及 S 档；证明制品、源码和运行环境一致。
 - **签名根 manifest：** 每次正式执行生成覆盖命令、配置、输入、原始输出、报告、附件和上述版本的签名根 manifest，记录签名算法、证书/信任链标识、签名者实际人员 ID（UID）/角色、时间和验证结果；密钥或令牌不得入证据。
 - **状态与时效：** `状态`、`运行有效性`、`结论` 分开记录；运行有效性只说明环境、工具、注入、样本和复现是否有效，结论独立为通过/失败/无结论，失败运行也可有效。另记 `stale`、失效原因/触发变化/时间、受影响 T/E/case/pair、替代证据和全量重跑链接；stale 证据不得支持门禁。
+- **正式证据统一机器可读契约：** 支持任何 T/E 完成或 G0—G6 退出的当前正式证据，必须在同一运行记录中同时显式满足 `formal_evidence=true`、`state=executed`、`result=pass`、`run_valid=true`、`stale=false`，并具备可解析的非空制品引用与完整签署；五项联合条件缺一不可。计划、模板、schema、目录、`state=planned` 及历史/legacy 或被取代、失效的记录均不是当前正式证据，不得通过补填字段、保留旧 PASS 或仅检查链接来冒充执行通过；失败、无效和 stale 原件只保留作审计及重跑追踪。
 - **独立接受：** 记录执行者、非作者复核者、独立证据 verify 人及 006 规定的独立 QA/领域接受人实际人员 ID、角色、签署时间、意见和签名；作者不能是唯一验收人，代签或有条件通过无效。
 - **复现与原始结果：** 从干净环境记录准备、数据生成、执行、注入、恢复、校验和清理命令及预期；逐轮保存 stdout/stderr、console/pstore、trace、镜像/流、实际故障命中、性能和资源样本，不挑样、不覆盖，报告可由原始样本复算。
 - **量化质量附件：** 附测试全集及分母、版本/种子/时长/campaign、支持项清单、覆盖/缺陷/崩溃 triage、无效轮与排除理由、fuzz/sanitizer 工具自检和命中证明；强制项零点容差为 0，不能以套件总分抵消单项失败。
@@ -22,6 +24,7 @@
 - **供应链与安全附件：** 附双构建/依赖锁/SBOM/制品签名和独立验证、恶意输入/权限测试、威胁模型、RBAC 授权/拒绝矩阵、lease/token/设备 fencing；按任务附安全审计和修复闭环。
 - **运维附件：** 附 SLO/分类 RPO/总 RTO 计时、告警生成—传递—送达—升级原始记录、dead-man/on-call、runbook、回退和真实应用 readiness；告警“已生成”不等于“已送达”。
 - **退出判定：** 专项最低证据是下限而非完成声明；只有通用 schema、专项附件、独立 verify、签署均齐全，且运行有效、结论通过、未 stale，才可支持对应 Gate。
+- **G6/GA 边界：** G0—G6 只能依序通过，不得跳级或回填；G6 通过只赋予同一 RC 按 [007](../007-production-equivalence-and-rollout.md) 申请生产入场的资格，不等于 GA。GA 另须同一 RC 生产等价演练、受控金丝雀/分批放量与逐批观察、软件回退与数据恢复验证，以及覆盖业务 sponsor、发布负责人、每一真实应用负责人、实际值班 on-call、独立 QA 的五类授权完整签署。`P-*`/`REL-*` 不新增 T/E/Gate，实际执行前保持 `planned`，执行后另建完整运行闭环，不得回填为 E27 或任何既有 Gate 的先前通过依据。
 
 ### <a id="performance-appendix"></a>性能证据附录（E03、E15、E16、E17、E23、E27）
 
@@ -33,9 +36,36 @@
 
 ## 非门禁仓库验证/闭环记录
 
-- [2026-11-27 受测源码快照验证记录](closeout/20261127T122912Z-01/report.md)：受测源码快照明确为 `fbc8015f8ec1ed7d588a2e70d3704447dbd76927`，原记录保留该快照的前后 diff 状态、环境、套件发现、精确命令、原始输出和退出状态。其结论只适用于该受测源码快照，不得外推至 `0744e726be79239923d279cfbb73f206a0ff241d`、下述更正或后续提交；附加文档检查不表示构建、测试或 M0 通过。
-- [2026-11-27 更正记录](closeout/20261127T133742Z-02/report.md)：更正原记录的范围、检查时序和哈希覆盖表述，原归档保持不变；完成范围仅为 C01—C06 文档、哈希与精确路径闭包，结果以 raw03/raw05/raw06/raw07 为据，不推进任何任务或 Gate，产品构建/测试未执行且不作通过声明。
-- 此类 `closeout/` 记录用于仓库核验留痕，**不属于 E01—E27，不支持 T01—T04 完成、G0 退出或发布就绪**。E01—E27 状态仍全部为待产生且未推进，T/Gate 状态不变，`formal_evidence=false`，G0 继续 blocked，发布保持 not ready；正式证据仍须满足上述运行闭环、独立 verify 和签署要求。
+<!-- closeout-run-registry:start -->
+- **历史/非当前运行：** [`20261127T122912Z-01`](closeout/20261127T122912Z-01/report.md)、[`20261127T133742Z-02`](closeout/20261127T133742Z-02/report.md)、[`20261128T011610Z-03`](closeout/20261128T011610Z-03/report.md)、[`20261128T065415Z-04`](closeout/20261128T065415Z-04/report.md)。以上运行全部仅作历史归档，`current_evidence_valid=false`；任何旧 PASS 均不是当前证据，也不得由本次运行继承。本次 raw00 逐文件记录其 94 个文件的路径和散列，注册门禁比较重放前后字节。
+- **`-05` 历史 fresh replay 登记（非当前源码证据）：** [`20261128T073900Z-05`](closeout/20261128T073900Z-05/report.md)。仅验证归档保全、日志/工具、35 项负控和精确路径闭包；有效性只由本次封存 raw00—raw07、119 项索引及 88 项精确暂存共同决定。范围为 archival/tool validation，`formal_evidence=false`，不表示产品构建、测试、M0、任务/Gate/GA 通过。
+- **不变边界：** T01—T27 **0/27**、E01—E27 **0/27**、G0—G6 **0/7**，G0 继续 blocked，发布保持 not ready；外部独立复核、外部信任锚及引入 commit/tree 均为 `pending_outer`。本记录排除且未吸收七个并发文档：`plans/003-resilience-and-recovery.md`、`plans/005-performance-and-release.md`、`plans/006-delivery-assurance.md`、`plans/007-production-equivalence-and-rollout.md`、`plans/README.md`、`plans/TODO.md`、`plans/adr/006-performance-and-release-gates.md`。007 的 `P-*`/`REL-*` 和未来生产 run 在实际执行前均为 `planned`，不得以目录、命令、schema 或模板冒充正式证据。
+<!-- closeout-run-registry:end -->
+
+### 后续 fresh-run 工具修复与自包含重放（当前未封存）
+
+当前工作树的 `tools/` 和 `tests/` 包含 `-05` 之后的待独立复核修复；它们**不是** `-05` 的封存内容，也不是一条新归档执行记录。后续源码、协议和文档变化已使 `-05` 对当前工作树成为历史/stale 参考；当前没有新的有效 fresh-run PASS。`-05` 的排除清单和旧结论仅描述该历史记录；后续 fresh-run 必须把七个主计划/ADR 文档纳入 `MARKDOWN_PASS_INPUTS`、起始输入和精确路径集合，不得继续把它们作为未绑定输入。当前源码的测试通过不等于新 run 已执行，更不等于产品或 Gate 通过。
+
+后续记录须先在源仓库保存完整 BASE Git 对象、精确文件/目录/mode 和 worktree overlay，再通过独立渠道认证 bundle digest。以下为计划命令模板，尖括号字段必须由真实执行者填写，命令本身不产生执行证据：
+
+```bash
+BASE="$(/usr/bin/git rev-parse HEAD)"
+BUNDLE=/absolute/outside/repository/replay-bundle
+WORKSPACE=/absolute/outside/repository/replay-workspace
+tools/closeout_launcher.sh tools/closeout_newrun.py pack-replay --base "$BASE" --output "$BUNDLE"
+BUNDLE_SHA256=<独立认证的replay_bundle_sha256>
+tools/closeout_launcher.sh tools/closeout_newrun.py replay --bundle "$BUNDLE" \
+  --workspace "$WORKSPACE" --bundle-sha256 "$BUNDLE_SHA256"
+cd "$WORKSPACE"
+tools/closeout_launcher.sh tools/closeout_newrun.py new-run <UTC时间-两位序号> --root "$PWD" \
+  --base "$BASE" --bundle "$BUNDLE" --bundle-sha256 "$BUNDLE_SHA256" --require-replay
+```
+
+所有 closeout Python 工具只能直接执行 `tools/closeout_launcher.sh TOOL [ARG ...]`（重放运行内则使用 `$RUN/tools/closeout_launcher.sh`），不得改用 `python3`、`bash launcher` 或其他解释器入口。launcher 的固定 shebang 先由 `/usr/bin/env -S -i` 在任何 Bash/Python 启动前清除调用者环境，再以固定 `/usr/bin/env -i` 和 `/usr/bin/python3 -I -B` runner 启动工具；`PYTHONPATH`、`PYTHONHOME`、`sitecustomize`、`BASH_ENV`/`ENV` 和 Git 配置注入均不在信任边界内。受控 Bash body 使用同一 launcher 的 `--bash` 形式；生成 transcript 中独立 receipt 的 body 则规范化为固定 `/bin/bash` 加绝对 RUN 脚本路径。
+
+`replay` 必须恢复原 BASE commit/tree 并认证 overlay；`new-run` 必须同时提供原 bundle 和外部 digest，重新认证可编辑 marker、文件、目录和 mode，禁止联合篡改或删除 marker 后降级。初始化只写 `initialized/not_started/not_run`、无效且 stale 的非 PASS 状态。初始化生成的 `commands.txt` 列出 history 对账、environment/archive/preflight/negative/index/verify/review/precommit、独立 `staged-receipt` 和 `finish-staged`；实际执行状态只由对应 raw 日志、真实退出状态和 receipt 迁移。发布或 finish 中断分别用 `reconcile-new-run` 和带同一认证 receipt 的 `finish-staged` 重对账。任何 digest、路径集合、完整 Git index/tree、历史身份或退出状态不符均失败关闭；外部 commit/tree、独立复核和信任锚仍为 `pending_outer`。
+
+受控 finish 的公开交换顺序为 `index_first`：先交换完整 final Git index，再交换公开 RUN；index 与 RUN 工作树之间**不是原子发布**。两次交换之间或中断后可能出现 `recoverable_mixed_not_current_evidence`，即 index 已含 final manifest 而公开 RUN 仍是旧的非 PASS 内容；此公开混合状态必须保持 `current_evidence_valid=false`，公共检查必须给出 FAIL，不能把 index 中的 PASS 暴露为当前证据。仅读取静态 index/manifest（包括 `git show :...`）得到 PASS 永远不充分，只有 bound-receipt 检查同时认证公开 RUN、完整公开 index/tree 及同一暂存 receipt 才构成当前证据。中断恢复必须使用**同一已认证 receipt** 重跑 `finish-staged`，重新认证并完成剩余交换；不得替换 receipt、手工提升 PASS 或借此推进任务、Gate、GA/发布状态。
 
 ## 登记条目
 
@@ -46,17 +76,17 @@
 
 ### <a id="e02"></a>E02｜T02 契约、资源、故障模型与 RPO/RTO
 - 状态：待产生；运行有效性：待产生；结论：待产生；路径：`plans/evidence/m0/t02/`；关联：[T02](../TODO.md#t02)。
-- 专项最低证据：T03 前的**预基线协议独立签署**；VFS-helper-callback-error/errno、平台/FLUSH-FUA、权限/时间戳/atime、迁移、质量协议及 T02 冻结的静态分析器/规则版本、基线 diff/新增高危判定协议；运维资源/SLO、总 RTO 起点/分类 RPO、威胁模型/RBAC/告警/供应链；006 R01—R12：实际人员 UID/投入/日程/关键路径/机时/盘寿命/证据容量/原生主机/第二故障域预留及完整机器可读双向矩阵，任何资源或量化阈值空缺均失败。矩阵须区分 G0 计划追踪（requirement→design/ADR→verification→T/E，未来项 `planned`，无 run/artifact 不阻塞且不要求未来 Gate 制品）与已执行运行追踪（run/artifact/result/valid/stale 缺一不可）；E02 本次评审自身也须具备运行闭环。
+- 专项最低证据：T03 首个正式基线轮次前的 **E02 预基线协议独立签署**；[007](../007-production-equivalence-and-rollout.md) 的生产等价 manifest、cohort/batch、观察/暂停、软件回退与数据恢复、REL 决策及五类授权候选协议、字段 schema 和签署责任；VFS-helper-callback-error/errno、平台/FLUSH-FUA、权限/时间戳/atime、迁移、质量协议及 T02 冻结的静态分析器/规则版本、基线 diff/新增高危判定协议；运维资源/SLO、总 RTO 起点/分类 RPO、威胁模型/RBAC/告警/供应链；006 R01—R12：实际人员 UID/投入/日程/关键路径/机时/盘寿命/证据容量/原生主机/第二故障域预留及完整机器可读双向矩阵，任何资源或量化阈值空缺均失败。矩阵须区分 G0 计划追踪（requirement→design/ADR→verification→T/E，未来项 `planned`，无 run/artifact 不阻塞且不要求未来 Gate 制品）与已执行运行追踪（run/artifact/result/valid/stale 缺一不可）；E02 本次评审自身也须具备运行闭环。
 - 未产生证据，不代表任务完成。
 
 ### <a id="e03"></a>E03｜T03 ext4 可复现基线
 - 状态：待产生；运行有效性：待产生；结论：待产生；路径：`plans/evidence/m0/t03/`；关联：[T03](../TODO.md#t03)。
-- 专项最低证据：E02 预签署时间先于运行；实际 mkfs/mount/feature/lazy init/cache/FLUSH-FUA 输出、危险禁则核对、性能附录、绝对原始值、同同步协议真实断电/恢复、坏数据/坏镜像校验负控和完整 e2fsck；不得含 RAFS/ext4 比值。
+- 专项最低证据：E02 独立预基线签署时间先于 T03 首个正式基线轮次；实际 mkfs/mount/feature/lazy init/cache/FLUSH-FUA 输出、危险禁则核对、性能附录、绝对原始值、同同步协议真实断电/恢复、坏数据/坏镜像校验负控和完整 e2fsck；不得含 RAFS/ext4 比值。
 - 未产生证据，不代表任务完成。
 
 ### <a id="e04"></a>E04｜T04 架构 ADR 与最终交付保障评审
 - 状态：待产生；运行有效性：待产生；结论：待产生；路径：`plans/evidence/m0/t04/`；关联：[T04](../TODO.md#t04)。
-- 专项最低证据：六份 ADR 与 006 最终确认，E01—E03 一致性、R01—R12、最终量化阈值/质量协议/人员/资源/日程/第二故障域和双向矩阵复核，独立 QA 与各领域的 **E04 最终确认签署**；矩阵须区分 G0 计划追踪（requirement→design/ADR→verification→T/E，未来项 `planned`，无 run/artifact 不阻塞且不要求未来 Gate 制品）与已执行运行追踪（run/artifact/result/valid/stale 缺一不可），E01—E04 本次实际执行均须闭环。变更须列 E02/E03 stale 原因、重跑与再签署回链。
+- 专项最低证据：六份 ADR、006 与 [007](../007-production-equivalence-and-rollout.md) 最终确认，E01—E03 一致性、R01—R12、最终量化阈值/质量协议/人员/资源/日程/第二故障域和双向矩阵复核，以及 007 生产等价、受控放量、回退和 GA 授权的实际输入/签署责任复核；独立 QA 与各领域的 **E04 最终确认签署**不可缺。矩阵须区分 G0 计划追踪（requirement→design/ADR→verification→T/E，未来项 `planned`，无 run/artifact 不阻塞且不要求未来 Gate 制品）与已执行运行追踪（run/artifact/result/valid/stale 缺一不可），E01—E04 本次实际执行均须闭环。变更须列 E02/E03 stale 原因、重跑与再签署回链；未来生产 `P-*`/`REL-*` 记录不得在 G0 伪造为已执行。
 - 未产生证据，不代表任务完成。
 
 ### <a id="e05"></a>E05｜T05 构建、原生故障平台、基础工具与模拟块设备
@@ -151,7 +181,7 @@
 
 ### <a id="e23"></a>E23｜T23 三档快照全量性能与活性矩阵
 - 状态：待产生；运行有效性：待产生；结论：待产生；路径：`plans/evidence/m5/t23/`；关联：[T23](../TODO.md#t23)。
-- 专项最低证据：S0/S1/S2 各自五类 CORE-G4 全集、快照专项及前台×本地快照创建/删除、history 访问/挂载、本地 export、GC/scrub×S 档×水位活性矩阵、pair/原始样本复算、专项绝对门禁、暂停/饥饿/无进展/最终回收、durable oracle/fsck；G5 不以 T24/T25 完整备份导出/接收/恢复并发矩阵为前置，该并发活性归入 E27 RC，且不削减 E24/E25 验收。共享变化的三档 stale 和全量重跑回链不可缺。
+- 专项最低证据：S0/S1/S2 各自五类 CORE-G4 全集、快照专项及前台核心负载×create/delete/pin/unpin/GC/scrub/history 读取/history 挂载/export×S0/S1/S2×空间压力档位的完整笛卡尔积 `case_id` 清单、分母核销和逐项原始证据（不得删减、合并或以代表组合缩窄分母，export 仍限 M5 本地范围），以及 pin 持有阻止回收、unpin 后 GC 回收、pin/unpin×GC×scrub 交叠、history/mount/export 持有×GC×scrub、释放持有后的续扫/最终回收/前台和后台不饥饿（scrub 与 GC 交叠时分别证明有界进展、游标新鲜和最终完成）、pair/原始样本复算、专项绝对门禁、暂停/饥饿/无进展/最终回收、durable oracle/fsck；G5 不以 T24/T25 完整备份导出/接收/恢复并发矩阵为前置，该并发活性归入 E27 RC，且不削减 E24/E25 验收。共享变化的三档 stale 和全量重跑回链不可缺。
 - 未产生证据，不代表任务完成。
 
 ### <a id="e24"></a>E24｜T24 异盘备份链、目标端原子发布与 lineage
@@ -171,5 +201,5 @@
 
 ### <a id="e27"></a>E27｜T27 长稳、多 campaign、升级、运维与供应链 RC
 - 状态：待产生；运行有效性：待产生；结论：待产生；路径：`plans/evidence/m6/t27/`；关联：[T27](../TODO.md#t27)。
-- 专项最低证据：M0 多 campaign/周期长稳原始记录和每周期校验、旧版 golden、迁移每阶段硬复位、升级/兼容/回退、监控 dead-man/on-call/告警送达/回退演练、同一 RC 全量与性能附录；完整/增量备份导出/接收/恢复×前台负载×S 档×容量水位的 RC 并发活性矩阵、原始样本及吞吐/p99/暂停/无进展/饥饿/最终完成/回收、durable oracle/完整 fsck/readiness，且不替代或削减 E24/E25；最终 RC 按 T02 冻结版本再实际运行静态分析的分析器/规则版本、原始报告、基线 diff、抑制/triage 和独立 QA verify-report，未运行或无原始报告均阻塞，新增高危发现为 0；双构建/锁/SBOM/签名根 manifest 的供应链最终签署及独立双向追踪/stale 重跑审计，最终 RC 全部应有运行均具备 run/artifact/result/valid/stale 闭环，不得以 `planned` 替代到期运行。
+- 专项最低证据：M0 多 campaign/周期长稳原始记录和每周期校验、旧版 golden、迁移每阶段硬复位、升级/兼容/回退、监控 dead-man/on-call/告警送达/回退演练、同一 RC 全量与性能附录；完整/增量备份导出/接收/恢复×前台负载×S 档×容量水位的 RC 并发活性矩阵、原始样本及吞吐/p99/暂停/无进展/饥饿/最终完成/回收、durable oracle/完整 fsck/readiness，且不替代或削减 E24/E25；最终 RC 按 T02 冻结版本再实际运行静态分析的分析器/规则版本、原始报告、基线 diff、抑制/triage 和独立 QA verify-report，未运行或无原始报告均阻塞，新增高危发现为 0；双构建/锁/SBOM/签名根 manifest 的供应链最终签署及独立双向追踪/stale 重跑审计，最终 RC 全部应有正式证据均须满足 `state=executed`、`result=pass`、`run_valid=true`、`stale=false`、`formal_evidence=true`，全部应有运行均具备 run/artifact/result/valid/stale 闭环，不得以 `planned` 替代到期运行。E27 的 RC 验收不等于 GA；G6 后的 007 生产等价、`P-*`/`REL-*` 和受控放量 run 必须另建闭环，不得回填成 E27 或 G6 的先前通过依据。
 - 未产生证据，不代表任务完成。
