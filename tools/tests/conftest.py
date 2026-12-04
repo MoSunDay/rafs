@@ -35,8 +35,13 @@ def attempt_env(tmp_path, monkeypatch):
     shutil.copy2(SOURCE / "tools/closeout_launcher.sh", installed / "closeout_launcher.sh")
     for name in ("closeout_body.py", "closeout_logs.py"):
         shutil.copy2(PARSER_ARCHIVE / name, installed / name)
-    for name in MODULE_NAMES:
-        sys.modules.pop(name, None)
+    # Evict shared modules for isolated installed-run imports, but remember the
+    # pre-fixture objects so test modules that already imported them keep one
+    # identity; re-imports would otherwise fork module state and silently
+    # detach monkeypatch/mock.patch targets from runtime code paths.
+    restored_modules = {
+        name: sys.modules.pop(name) for name in MODULE_NAMES if name in sys.modules
+    }
     monkeypatch.syspath_prepend(str(installed))
     import closeout_attempts as attempts
     from closeout_config import STAGE_LOGS
@@ -50,3 +55,4 @@ def attempt_env(tmp_path, monkeypatch):
     yield attempts, run
     for name in MODULE_NAMES:
         sys.modules.pop(name, None)
+    sys.modules.update(restored_modules)

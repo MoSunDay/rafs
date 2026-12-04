@@ -8,7 +8,7 @@ PYTHON_RUNNER='import runpy,sys; from pathlib import Path; script=Path(sys.argv[
 CONTROLLED_ENV=(PATH=/usr/bin:/bin LC_ALL=C.UTF-8 LANG=C.UTF-8
   PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
   GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
-  GIT_TERMINAL_PROMPT=0)
+  GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0)
 
 MODE=python
 if [ "${1:-}" = "--bash" ]; then

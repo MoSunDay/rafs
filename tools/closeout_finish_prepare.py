@@ -17,6 +17,8 @@ from _closeout_finish_outputs import (
     PUBLICATION_EXCHANGE_ORDER, PUBLICATION_MIXED_STATE,
     PUBLICATION_VISIBILITY_FORMAT, WRITE_ORDER, expected_entries,
     expected_outputs, finish_proof, receipt_object, visibility_contract)
+from _closeout_finish_pin import receipt_generation, require_pinned_generation
+from _closeout_finish_snapshot import capture_finish_snapshot
 from _closeout_zip import build_python_archive, inspect_python_archive
 from closeout_receipt import (encode_index_entries, git_bytes, load_receipt,
                               post_stage_state, validate_stage_command)
@@ -105,14 +107,14 @@ def blob_oid(data, path):
                      input_data=data).stdout.decode("ascii").strip()
 
 
-def worktree_states(payload, after_entries, directory=RUN):
+def worktree_states(payload, after_entries, directory=RUN, actual_items=None):
     """Authenticate every run entry and every independent final-file subset."""
     before_entries = payload["run_output_entries"]
     if len(before_entries) != len(after_entries):
         raise RuntimeError("staged_receipt_post_stage_run_changed")
     before = {(item["path"], item["type"]): item for item in before_entries}
     after = {(item["path"], item["type"]): item for item in after_entries}
-    actual_items = tree_entries(directory)
+    actual_items = tree_entries(directory) if actual_items is None else actual_items
     actual = {(item["path"], item["type"]): item for item in actual_items}
     if len(before) != len(before_entries) or set(actual) != set(before) or set(after) != set(before):
         raise RuntimeError("staged_receipt_post_stage_run_changed")
@@ -168,7 +170,7 @@ def validate_command_inputs(payload):
     return inputs
 
 
-def validate_git_receipt(payload, outputs, external, digest):
+def validate_git_receipt(payload, outputs, external, digest, actual=None):
     recorded = payload.get("post_stage_state")
     before = payload.get("pre_stage_state")
     if not isinstance(recorded, dict) or not isinstance(before, dict):
@@ -177,7 +179,7 @@ def validate_git_receipt(payload, outputs, external, digest):
         raise RuntimeError("staged_receipt_git_boundary_mismatch")
     receipt_index_entries(before, "pre_stage")
     post_entries = receipt_index_entries(recorded, "post_stage")
-    actual = post_stage_state(ROOT)
+    actual = post_stage_state(ROOT) if actual is None else actual
     for key in GIT_STATE_KEYS:
         if actual.get(key) != recorded.get(key):
             raise RuntimeError(f"staged_receipt_post_stage_git_changed={key}")
@@ -232,8 +234,11 @@ def validate_git_receipt(payload, outputs, external, digest):
     return states
 
 
-def prepare_finish(path, digest, locked=True, identity_collector=None):
+def prepare_finish_details(path, digest, locked=True, identity_collector=None,
+                           expected_pin=None):
+    """Authenticate all finish inputs and outputs from one stable public snapshot."""
     external = receipt_path(path)
+    snapshot = capture_finish_snapshot(external, digest)
     payload = load_receipt(external, digest)
     if not isinstance(payload, dict):
         raise ValueError("staged_receipt_payload_not_object")
@@ -249,10 +254,17 @@ def prepare_finish(path, digest, locked=True, identity_collector=None):
     authenticate_execution_receipt(payload, identity_collector)
     if staged_paths != sorted(staged_paths):
         raise ValueError("staged_receipt_staged_paths_not_canonical")
+    if expected_pin is not None:
+        require_pinned_generation(expected_pin, receipt_generation(
+            external, digest, payload, snapshot))
     outputs = expected_outputs(payload, external, digest)
     after_entries = expected_entries(payload, outputs)
-    worktree = worktree_states(payload, after_entries)
-    index = validate_git_receipt(payload, outputs, external, digest)
+    git_state = snapshot["git_state"]
+    worktree = worktree_states(payload, after_entries,
+                               actual_items=snapshot["run_entries"])
+    index = validate_git_receipt(payload, outputs, external, digest, actual=git_state)
+    before_index, final_index = authenticated_index_entries(
+        payload, outputs, external, digest, actual=git_state)
     worktree_after = all(state == "after" for state in worktree.values())
     index_after = all(state == "after" for state in index.values())
     if worktree_after and index_after:
@@ -265,13 +277,26 @@ def prepare_finish(path, digest, locked=True, identity_collector=None):
     checkpoint_failures = checkpoint_errors(locked=locked)
     if checkpoint_failures:
         raise RuntimeError("controlled_finish_checkpoints=" + ";".join(checkpoint_failures))
-    return phase, outputs, payload
+    final_snapshot = capture_finish_snapshot(external, digest)
+    if snapshot != final_snapshot:
+        raise RuntimeError("controlled_finish_prepare_snapshot_changed")
+    return {
+        "phase": phase, "outputs": outputs, "payload": payload,
+        "snapshot": snapshot, "before_index": before_index, "final_index": final_index,
+        "after_entries": after_entries,
+    }
 
 
-def authenticated_index_entries(payload, outputs, external, digest):
-    """Return complete before/final indices, including an authorized staged receipt."""
+def prepare_finish(path, digest, locked=True, identity_collector=None):
+    """Preserve the public three-value API around snapshot-bound preparation."""
+    details = prepare_finish_details(path, digest, locked, identity_collector)
+    return details["phase"], details["outputs"], details["payload"]
+
+
+def authenticated_index_entries(payload, outputs, external, digest, actual=None):
+    """Return complete before/final indices from one authenticated index snapshot."""
     post = receipt_index_entries(payload["post_stage_state"], "post_stage")
-    actual = post_stage_state(ROOT)
+    actual = post_stage_state(ROOT) if actual is None else actual
     _entries, receipt_entry = split_staged_receipt(
         actual["index_entries"], post, external, digest)
     final = deepcopy(post)

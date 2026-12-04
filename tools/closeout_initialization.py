@@ -49,16 +49,25 @@ def git(root, *arguments, check=True):
     return result
 
 
+def _source_scan_failed(error):
+    """Never turn a partially enumerated source tree into authenticated inputs."""
+    location = error.filename or "unknown"
+    raise RuntimeError(f"source_scan_failed={location}:errno={error.errno}") from error
+
+
 def source_files(root):
     """Capture current tools/tests and non-archive plans, including untracked inputs."""
     result = {}
     for top in ("tools", "tests", "plans"):
         directory = Path(root) / top
-        if not directory.exists():
+        try:
+            directory_mode = directory.lstat().st_mode
+        except FileNotFoundError:
             continue
-        if not stat.S_ISDIR(directory.lstat().st_mode):
+        if not stat.S_ISDIR(directory_mode):
             raise RuntimeError(f"source_not_real_directory={directory}")
-        for current, directories, names in os.walk(directory, followlinks=False):
+        for current, directories, names in os.walk(directory, followlinks=False,
+                                                   onerror=_source_scan_failed):
             current_path = Path(current)
             directories[:] = sorted(name for name in directories if name != "__pycache__")
             for name in directories:

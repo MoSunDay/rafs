@@ -15,6 +15,10 @@ PUBLICATION_VISIBILITY_FORMAT = "closeout-publication-visibility-v1"
 PUBLICATION_EXCHANGE_ORDER = "index_first"
 PUBLICATION_MIXED_STATE = "recoverable_mixed_not_current_evidence"
 CURRENT_EVIDENCE_AUTHORITY = "closeout_finish.bound_receipt_errors"
+RECEIPT_GENERATION_FORMAT = "closeout-finish-receipt-generation-v1"
+RUN_INDEX_SNAPSHOT_FORMAT = "closeout-run-index-snapshot-v1"
+RECEIPT_PIN_FORMAT = "closeout-run-receipt-pin-v1"
+PUBLICATION_SNAPSHOT_FORMAT = "closeout-run-publication-snapshot-v1"
 
 
 def visibility_contract():
@@ -31,8 +35,19 @@ def visibility_contract():
         "current_evidence_authority": CURRENT_EVIDENCE_AUTHORITY,
         "current_evidence_requires": [
             "public_run_authenticated", "complete_public_index_authenticated",
-            "public_index_tree_authenticated", "staged_receipt_authenticated"],
+            "public_index_tree_authenticated", "staged_receipt_authenticated",
+            "consistent_run_index_object_snapshot", "exact_durable_receipt_pin",
+            "exact_durable_publication_snapshot"],
         "generation_source": "staged_receipt_sha256",
+        "receipt_generation_format": RECEIPT_GENERATION_FORMAT,
+        "run_index_snapshot_format": RUN_INDEX_SNAPSHOT_FORMAT,
+        "receipt_pin_format": RECEIPT_PIN_FORMAT,
+        "publication_snapshot_format": PUBLICATION_SNAPSHOT_FORMAT,
+        "receipt_identity_v2_fields_required": True,
+        "receipt_object_identity_required": True,
+        "content_equivalence_is_object_generation_equivalence": False,
+        "recovery_requires_exact_durable_receipt_pin": True,
+        "cross_prepare_snapshot_continuation_required": True,
         "generation_alone_is_current_evidence": False,
         "static_manifest_is_current_evidence": False,
         "git_show_index_manifest_is_current_evidence": False,

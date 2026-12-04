@@ -36,10 +36,32 @@ def initialize(run_id, root=None, base=None, bundle_sha256=None, bundle=None,
                           lock=closeout_lock)
 
 
+def _history_manifest_baseline(manifest):
+    """Validate public JSON container types before any schema field is indexed."""
+    if not isinstance(manifest, dict):
+        raise ValueError("invalid_history_manifest_type")
+    if "history_baseline" not in manifest:
+        raise ValueError("invalid_history_manifest_missing_baseline")
+    baseline = manifest["history_baseline"]
+    if not isinstance(baseline, dict):
+        raise ValueError("invalid_history_baseline_type")
+    return baseline
+
+
+def _history_identity_failure(error):
+    print(f"error=history_identity_invalid={error}")
+    print("history_identity_result=FAIL")
+    return 2
+
+
 def command_reconcile(run):
     run = Path(run).resolve()
-    manifest = json.loads(read_regular(run / "manifest.json").decode("utf-8"))
-    errors = reconcile_history(manifest["history_baseline"], run.parent)
+    try:
+        manifest = json.loads(read_regular(run / "manifest.json").decode("utf-8"))
+        baseline = _history_manifest_baseline(manifest)
+        errors = reconcile_history(baseline, run.parent)
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError, UnicodeError) as error:
+        return _history_identity_failure(error)
     for error in errors:
         print(f"error={error}")
     print("history_identity_result=" + ("FAIL" if errors else "PASS"))

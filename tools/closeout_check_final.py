@@ -61,11 +61,13 @@ def fresh_final_gate(arguments):
         receipt_name, digest_name = receipt_values
         try:
             from closeout_attempts import attempt_lock
-            from closeout_finish import receipt_path, recover_final_index_lock
+            from closeout_finish import (authenticate_finish_pin, receipt_path,
+                                         recover_final_index_lock)
             from closeout_finish_prepare import validate_command_inputs
             from closeout_receipt import load_receipt
             payload = load_receipt(receipt_path(receipt_name), digest_name)
             validate_command_inputs(payload)
+            authenticate_finish_pin(receipt_path(receipt_name), digest_name)
             # A killed publisher may leave its authenticated Git index lock.
             # Recover only that transaction's lock before common() revalidates PASS.
             with attempt_lock():
@@ -80,7 +82,8 @@ def fresh_final_gate(arguments):
         from closeout_finish import FINAL_DOCUMENTS, FINAL_PATHS
         documents = {str(RUN_REL / name) for name in FINAL_DOCUMENTS}
         outputs = {str(RUN_REL / name) for name in FINAL_PATHS}
-        recoverable = {"fresh_bound_receipt_incomplete_finish"}
+        recoverable = {"fresh_bound_receipt_incomplete_finish",
+            "fresh_bound_receipt_invalid=controlled_finish_publication_record_missing"}
         recoverable.update(f"index_hash_mismatch={name}" for name in documents)
         recoverable.update(f"fresh_staged_unstaged_path_mismatch={name}" for name in outputs)
         recoverable.update(f"{kind}={name}" for kind in

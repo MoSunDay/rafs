@@ -122,11 +122,10 @@ def revalidate_bundle_sources(bundle, expected_digest, manifest, digest, initial
         raise RuntimeError("replay_bundle_inputs_changed")
 
 
-def authenticate_materialized(root, bundle, expected_digest, requested_base=None):
-    """Reauthenticate marker, Git BASE/tree/files, modes, and exact workspace paths."""
+def _authenticate_materialized(root, bundle, expected_digest, initial_source,
+                               requested_base=None):
     root = Path(root)
     reject_path_overlap(bundle, root, "replay_bundle_workspace")
-    initial_source = snapshot_bundle(bundle)
     manifest, digest = load_bundle(bundle, expected_digest)
     if requested_base is not None and requested_base != manifest["base_commit"]:
         raise ValueError("declared_base_mismatch")
@@ -141,8 +140,50 @@ def authenticate_materialized(root, bundle, expected_digest, requested_base=None
     return manifest, receipt
 
 
+def authenticate_materialized(root, bundle, expected_digest, requested_base=None):
+    """Reauthenticate marker, Git BASE/tree/files, modes, and exact workspace paths."""
+    root = Path(root)
+    reject_path_overlap(bundle, root, "replay_bundle_workspace")
+    initial_source = snapshot_bundle(bundle)
+    return _authenticate_materialized(root, bundle, expected_digest, initial_source,
+                                      requested_base)
+
+
+def _verify_published_generation(workspace, pinned):
+    """The public path must still name the exact directory pinned before rename."""
+    current = workspace.lstat()
+    original = os.fstat(pinned)
+    if not stat.S_ISDIR(current.st_mode) \
+            or (current.st_dev, current.st_ino) != (original.st_dev, original.st_ino):
+        raise RuntimeError("replay_published_workspace_generation_mismatch")
+
+
+def _publish_and_authenticate(temporary, workspace, bundle, expected_digest,
+                              manifest, receipt, initial_source):
+    """Close the synchronous publisher gap without claiming post-return immutability."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    pinned = os.open(temporary, flags)
+    try:
+        publish_directory(temporary, workspace)
+        if os.path.lexists(temporary):
+            raise RuntimeError("replay_publication_temporary_not_consumed")
+        _verify_published_generation(workspace, pinned)
+        published = _authenticate_materialized(workspace, bundle, expected_digest,
+                                               initial_source, manifest["base_commit"])
+        if published != (manifest, receipt):
+            raise RuntimeError("replay_published_workspace_authentication_mismatch")
+        _verify_published_generation(workspace, pinned)
+    finally:
+        os.close(pinned)
+
+
 def materialize_bundle(bundle, workspace, expected_digest):
-    """Restore the exact Git BASE, checkout it, then apply authenticated overlays."""
+    """Restore and authenticate the published Git BASE and authenticated overlays.
+
+    The directory pin and post-rename authentication cover synchronous mutations by
+    a wrapped publisher. A returned workspace is not immutable: later consumers must
+    reauthenticate it if unrelated same-UID writers or post-return changes matter.
+    """
     reject_path_overlap(bundle, workspace, "replay_output_workspace")
     workspace = Path(workspace)
     if os.path.lexists(workspace):
@@ -158,7 +199,8 @@ def materialize_bundle(bundle, workspace, expected_digest):
         verify_materialized_files(temporary, manifest)
         revalidate_bundle_sources(bundle, expected_digest, manifest, bundle_digest,
                                   initial_source)
-        publish_directory(temporary, workspace)
+        _publish_and_authenticate(temporary, workspace, bundle, expected_digest,
+                                  manifest, receipt, initial_source)
     except Exception:
         if os.path.lexists(temporary):
             shutil.rmtree(temporary)

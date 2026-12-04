@@ -71,7 +71,8 @@ def public_environment(*, trusted_path=None):
     environment = {"PATH": controlled_path, "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8",
             "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1",
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_CONFIG_SYSTEM": os.devnull, "GIT_TERMINAL_PROMPT": "0"}
+            "GIT_CONFIG_SYSTEM": os.devnull, "GIT_TERMINAL_PROMPT": "0",
+            "GIT_OPTIONAL_LOCKS": "0"}
     if is_zip_file(__file__):
         environment.update(sealed_context(os.environ))
     return environment

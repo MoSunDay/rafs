@@ -74,7 +74,7 @@ def _harness(tmp_path):
     tools = run / "tools"
     tools.mkdir(parents=True)
     for name in ("run_stage.sh", "_run_stage_actions.sh", "closeout_launcher.sh",
-                 "closeout_config.py", "_closeout_zip.py"):
+                 "closeout_config.py", "closeout_execution_snapshot.py", "_closeout_zip.py"):
         shutil.copy2(SOURCE / "tools" / name, tools / name)
     (tools / "closeout_check.py").write_text(CHECKER, encoding="utf-8")
     events = tmp_path / "events.jsonl"

@@ -31,6 +31,7 @@ def git_bytes(root, *arguments, check=True, input_data=None, env=None):
             if key != "GIT_INDEX_FILE" and (key not in safe or safe[key] != value):
                 raise ValueError(f"untrusted_git_environment_override={key}")
         environment = git_environment(env.get("GIT_INDEX_FILE"))
+    environment["GIT_OPTIONAL_LOCKS"] = "0"
     result = subprocess.run(git_command(*arguments), cwd=root, input=input_data,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
                             env=environment)

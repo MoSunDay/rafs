@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """Exact fresh-run staging, including receipt-authenticated user entries."""
 from hashlib import sha256
+from pathlib import Path
+import shutil
+import tempfile
 
 from closeout_config import (BASE, ROOT, RUN_ID, RUN_REL, git, git_lines,
                              head_tree_paths, outer_staging_paths, read_regular)
+from closeout_receipt import git_bytes, null_lines
+from closeout_runlib import public_environment
+from closeout_transaction import transaction_area
 
 
 def _paths_by_name(entries):
@@ -19,7 +25,8 @@ def _receipt_exceptions(receipt_name, digest_name, allowed):
         return set(), []
     try:
         from closeout_finish import blob_oid, receipt_index_entries, receipt_path
-        from closeout_receipt import load_receipt, post_stage_state
+        from closeout_receipt import load_receipt
+        from _closeout_finish_snapshot import read_only_receipt_state
         external = receipt_path(receipt_name)
         payload = load_receipt(external, digest_name)
         if payload.get("stage_protocol") != "receipt-pending-v1" \
@@ -33,7 +40,7 @@ def _receipt_exceptions(receipt_name, digest_name, allowed):
         post_staged = recorded.get("staged_paths")
         if not isinstance(before_staged, list) or not isinstance(post_staged, list):
             raise ValueError("staged_receipt_staged_paths_missing")
-        actual = post_stage_state(ROOT)
+        actual = read_only_receipt_state(ROOT)
         actual_entries = _paths_by_name(actual["index_entries"])
         actual_staged = set(actual["staged_paths"])
         previous_entries = _paths_by_name(before_entries)
@@ -82,16 +89,26 @@ def fresh_staging(mode, receipt_name=None, digest_name=None):
     if git_lines("rev-parse", "HEAD") != [BASE]:
         errors.append("fresh_head_not_declared_replay_base")
 
-    def names(*args):
-        result = git(*args)
-        if result.returncode:
-            raise RuntimeError(result.stderr.strip())
-        return set(filter(None, result.stdout.split("\0")))
+    # Porcelain worktree diffs can refresh stat cache even with optional locks
+    # disabled.  Confine that write side effect to an exact temporary index copy.
+    area = transaction_area(ROOT, "index-checks")
+    with tempfile.TemporaryDirectory(prefix="closeout-staging-index-", dir=area) as directory:
+        temporary_index = Path(directory) / "index"
+        shutil.copyfile(ROOT / ".git" / "index", temporary_index)
+        environment = public_environment()
+        environment["GIT_INDEX_FILE"] = str(temporary_index)
 
-    staged = names("diff", "--cached", "--name-only", "-z", "--no-renames")
-    unstaged = names("diff", "--name-only", "-z", "--no-renames")
-    untracked = names("ls-files", "--others", "--exclude-standard", "-z")
-    tracked = names("diff", "--name-only", "-z", "--no-renames", BASE)
+        def names(*args):
+            result = git_bytes(ROOT, "--no-optional-locks", *args,
+                               env=environment, check=False)
+            if result.returncode:
+                raise RuntimeError(result.stderr.decode("utf-8", "replace").strip())
+            return set(null_lines(result.stdout))
+
+        staged = names("diff", "--cached", "--name-only", "-z", "--no-renames")
+        unstaged = names("diff", "--name-only", "-z", "--no-renames")
+        untracked = names("ls-files", "--others", "--exclude-standard", "-z")
+        tracked = names("diff", "--name-only", "-z", "--no-renames", BASE)
     allowed = set(outer_staging_paths())
     exceptions = set()
     if mode == "staged":

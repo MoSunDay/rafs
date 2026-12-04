@@ -15,6 +15,7 @@ from closeout_state import is_current_pass, manifest_state_errors
 
 REQUIRED_TOOLS = frozenset({
     "_closeout_finish_identity.py", "_closeout_finish_outputs.py",
+    "_closeout_finish_pin.py", "_closeout_finish_snapshot.py",
     "_closeout_pidfd_ownership.py", "_closeout_pidfd_wait.py", "_closeout_zip.py",
     "_closeout_supervisor_decisions.py", "_closeout_supervisor_errors.py",
     "_closeout_supervisor_protocol.py", "_run_stage_actions.sh",

@@ -20,6 +20,9 @@ from closeout_runlib import (atomic_replace, fsync_tree, identity_digest,
 from closeout_transaction import (append_journal, durable_create, encoded,
                                   fsync_directory, read_file, rename_exchange,
                                   transaction_area)
+from _closeout_finish_pin import (load_finish_pin, pin_published_snapshot,
+                                  receipt_generation, require_pinned_generation)
+from _closeout_finish_snapshot import capture_finish_snapshot, require_same_snapshot
 
 def index_entries_at(path, with_tree=True):
     environment = public_environment()
@@ -85,7 +88,8 @@ def finish_transaction_directory(external, digest):
     return transaction_area(ROOT, "finish") / identity
 
 
-def ensure_finish_request(directory, external, digest, before, after, before_index, final_index):
+def ensure_finish_request(directory, external, digest, before, after, before_index, final_index,
+                          receipt_pin=None):
     request = {
         "format": "closeout-atomic-finish-v1", "run": str(RUN_REL),
         "receipt": str(external), "receipt_sha256": digest,
@@ -94,6 +98,9 @@ def ensure_finish_request(directory, external, digest, before, after, before_ind
         "index_before_sha256": sha256(encode_index_entries(before_index)).hexdigest(),
         "index_after_sha256": sha256(encode_index_entries(final_index)).hexdigest(),
     }
+    if receipt_pin is not None:
+        request["receipt_generation_sha256"] = receipt_pin["generation_sha256"]
+        request["receipt_identity"] = receipt_pin["generation"]["receipt_identity"]
     data = encoded(request)
     if not os.path.lexists(directory):
         os.mkdir(directory, 0o700)
@@ -113,6 +120,39 @@ def ensure_finish_request(directory, external, digest, before, after, before_ind
 def link_private_file(source, destination):
     """Keep non-final executable identities stable across the directory exchange."""
     os.link(source, destination, follow_symlinks=False)
+
+
+def detach_retained_run(directory):
+    """Break old/public hard links before pinning public file ctimes."""
+    retained = directory / "run"
+    if not os.path.lexists(retained):
+        return
+    detached = False
+    for source in sorted((path for path in retained.rglob("*") if path.is_file()),
+                         key=lambda path: path.as_posix()):
+        relative = source.relative_to(retained)
+        public = RUN / relative
+        if not os.path.lexists(public):
+            continue
+        source_info = source.lstat()
+        public_info = public.lstat()
+        if not stat.S_ISREG(source_info.st_mode) or not stat.S_ISREG(public_info.st_mode):
+            raise RuntimeError("controlled_finish_retained_run_non_regular")
+        if (source_info.st_dev, source_info.st_ino) != \
+                (public_info.st_dev, public_info.st_ino):
+            continue
+        temporary = directory / f"retained-detach-{os.getpid()}-{os.urandom(8).hex()}"
+        try:
+            shutil.copy2(source, temporary)
+            os.replace(temporary, source)
+            fsync_directory(source.parent)
+            detached = True
+        finally:
+            if os.path.lexists(temporary):
+                os.unlink(temporary)
+    if detached:
+        fsync_tree(retained)
+        fsync_tree(RUN)
 
 
 def sync_private_run(directory, payload, outputs, after, replace=atomic_replace):
@@ -136,8 +176,9 @@ def sync_private_run(directory, payload, outputs, after, replace=atomic_replace)
     return staged
 
 
-def public_run_state(before, after):
-    identity = identity_digest(tree_entries(RUN))
+def public_run_state(before, after, actual_entries=None):
+    entries = tree_entries(RUN) if actual_entries is None else actual_entries
+    identity = identity_digest(entries)
     if identity == identity_digest(before):
         return "before"
     if identity == identity_digest(after):
@@ -145,8 +186,10 @@ def public_run_state(before, after):
     raise RuntimeError("controlled_finish_public_run_identity_mismatch")
 
 
-def public_index_state(before, after):
-    actual, _tree = index_entries_at(ROOT / ".git" / "index", with_tree=False)
+def public_index_state(before, after, actual_entries=None):
+    if actual_entries is None:
+        actual_entries, _tree = index_entries_at(ROOT / ".git" / "index", with_tree=False)
+    actual = actual_entries
     if actual == before:
         return "before"
     if actual == after:
@@ -208,22 +251,31 @@ def recover_final_index_lock(external, digest):
 
 def publish_finish(external, digest, payload, outputs, before, after,
                    before_index, final_index, *, replace=atomic_replace,
-                   exchange=rename_exchange, prepare_index=None, release_index=None):
-    """Recover by authenticated actual state; exchange index first, then whole run."""
+                   exchange=rename_exchange, prepare_index=None, release_index=None,
+                   prepared_snapshot=None, receipt_pin=None):
+    """Recover only the pinned generation; exchange index first, then whole run."""
     prepare_index = prepare_final_index if prepare_index is None else prepare_index
     release_index = release_final_index if release_index is None else release_index
+    receipt_pin = load_finish_pin(external, digest, required=True) \
+        if receipt_pin is None else receipt_pin
+    start_snapshot = capture_finish_snapshot(external, digest)
+    require_pinned_generation(receipt_pin, receipt_generation(
+        external, digest, payload, start_snapshot))
+    if prepared_snapshot is not None:
+        require_same_snapshot(prepared_snapshot, start_snapshot,
+                              "controlled_finish_publish_source_snapshot_changed")
     directory = finish_transaction_directory(external, digest)
     journal = ensure_finish_request(directory, external, digest, before, after,
-                                    before_index, final_index)
+                                    before_index, final_index, receipt_pin)
     try:
-        run_phase = public_run_state(before, after)
-        index_phase = public_index_state(before_index, final_index)
+        run_phase = public_run_state(before, after, start_snapshot["run_entries"])
+        index_phase = public_index_state(
+            before_index, final_index, start_snapshot["git_state"]["index_entries"])
         if run_phase == "after":
             if index_phase != "after":
                 raise RuntimeError("controlled_finish_pass_with_nonfinal_index")
             staged = directory / "run"
-            if public_run_state(before, after) != "after" \
-                    or not index_matches(directory / "index.final", before_index):
+            if not index_matches(directory / "index.final", before_index):
                 raise RuntimeError("controlled_finish_retained_old_state_mismatch")
             if not os.path.lexists(staged) or identity_digest(tree_entries(staged)) != \
                     identity_digest(before):
@@ -233,16 +285,25 @@ def publish_finish(external, digest, payload, outputs, before, after,
             append_journal(journal, "private-run", "complete",
                            identity=identity_digest(after))
             private_index = directory / "index.final"
-            if public_index_state(before_index, final_index) == "before":
+            if public_index_state(before_index, final_index,
+                                  start_snapshot["git_state"]["index_entries"]) == "before":
                 private_index = prepare_index(directory, outputs, final_index)
                 append_journal(journal, "private-index", "complete",
                                index_sha256=sha256(encode_index_entries(final_index)).hexdigest())
             elif not index_matches(private_index, before_index):
                 raise RuntimeError("controlled_finish_retained_old_index_mismatch")
             token = lock_final_index(directory)
-            index_phase = public_index_state(before_index, final_index)
-            if public_run_state(before, after) != "before":
+            critical = capture_finish_snapshot(external, digest, index_locked=True)
+            require_pinned_generation(receipt_pin, receipt_generation(
+                external, digest, payload, critical))
+            index_phase = public_index_state(
+                before_index, final_index, critical["git_state"]["index_entries"])
+            if public_run_state(before, after, critical["run_entries"]) != "before" \
+                    or index_phase != public_index_state(
+                        before_index, final_index, start_snapshot["git_state"]["index_entries"]):
                 raise RuntimeError("controlled_finish_public_run_changed_during_preparation")
+            if critical["index_object"] != start_snapshot["index_object"]:
+                raise RuntimeError("controlled_finish_index_object_generation_changed")
             # Authenticate the complete private RUN before opening the public
             # index-first mixed window.  No scan or tree construction belongs
             # between the two exchanges unless it is required to authenticate
@@ -256,14 +317,24 @@ def publish_finish(external, digest, payload, outputs, before, after,
                 append_journal(journal, "index-exchange", "before")
                 exchange(ROOT / ".git" / "index", private_index)
                 append_journal(journal, "index-exchange", "after")
-            if public_index_state(before_index, final_index) != "after" \
+            mixed = capture_finish_snapshot(external, digest, index_locked=True)
+            if public_index_state(before_index, final_index,
+                                  mixed["git_state"]["index_entries"]) != "after" \
+                    or public_run_state(before, after, mixed["run_entries"]) != "before" \
                     or not index_matches(private_index, before_index):
                 raise RuntimeError("controlled_finish_index_exchange_state_mismatch")
             append_journal(journal, "run-exchange", "before")
             exchange(staged, RUN)
             append_journal(journal, "run-exchange", "after")
-        if public_run_state(before, after) != "after" \
-                or public_index_state(before_index, final_index) != "after":
+        # Retained recovery bytes must not share inode lifetimes with the public
+        # generation whose ctime is about to become durably authoritative.
+        detach_retained_run(directory)
+        final_snapshot = capture_finish_snapshot(external, digest, index_locked=True)
+        require_pinned_generation(receipt_pin, receipt_generation(
+            external, digest, payload, final_snapshot))
+        if public_run_state(before, after, final_snapshot["run_entries"]) != "after" \
+                or public_index_state(before_index, final_index,
+                    final_snapshot["git_state"]["index_entries"]) != "after":
             raise RuntimeError("controlled_finish_incomplete_after_exchange")
         if identity_digest(tree_entries(directory / "run")) != identity_digest(before) \
                 or not index_matches(directory / "index.final", before_index):
@@ -273,9 +344,12 @@ def publish_finish(external, digest, payload, outputs, before, after,
             token = lock_final_index(directory)
         release_index(directory, journal, locals().get("token"))
         append_journal(journal, "finish", "complete")
+        final_snapshot = capture_finish_snapshot(external, digest)
+        pin_published_snapshot(receipt_pin, final_snapshot)
     except BaseException as error:
         try:
             append_journal(journal, "finish", "failure", error=repr(error))
         except (OSError, RuntimeError, ValueError):
             pass
         raise
+    return final_snapshot
