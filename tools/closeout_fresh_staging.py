@@ -5,9 +5,11 @@ from pathlib import Path
 import shutil
 import tempfile
 
-from closeout_config import (BASE, ROOT, RUN_ID, RUN_REL, git, git_lines,
-                             head_tree_paths, outer_staging_paths, read_regular)
+from closeout_config import (BASE, FRESH_MANIFEST, ROOT, RUN_ID, RUN_REL, git,
+                             git_lines, head_tree_paths, outer_staging_paths,
+                             read_regular)
 from closeout_receipt import git_bytes, null_lines
+from closeout_replay_layout import MARKER
 from closeout_runlib import public_environment
 from closeout_transaction import transaction_area
 
@@ -84,6 +86,21 @@ def _receipt_exceptions(receipt_name, digest_name, allowed):
         return set(), [f"fresh_staged_receipt_exception_invalid={exc}"]
 
 
+def replay_marker_exempt():
+    """The authenticated materialization marker is not workspace content.
+
+    A replayed workspace must keep ``.closeout-replay.json`` at its root; the
+    replay protocol forbids deleting it to downgrade authentication.  It is a
+    protocol artifact whose bytes new-run authenticated against the bundle, so
+    it stays outside the exact content closure.  Runs that did not start from
+    an authenticated materialization keep failing closed on the same path.
+    """
+    replay_base = FRESH_MANIFEST.get("replay_base") if FRESH_MANIFEST else None
+    if isinstance(replay_base, dict) and replay_base.get("bundle_sha256"):
+        return MARKER
+    return None
+
+
 def fresh_staging(mode, receipt_name=None, digest_name=None):
     errors = []
     if git_lines("rev-parse", "HEAD") != [BASE]:
@@ -109,6 +126,10 @@ def fresh_staging(mode, receipt_name=None, digest_name=None):
         unstaged = names("diff", "--name-only", "-z", "--no-renames")
         untracked = names("ls-files", "--others", "--exclude-standard", "-z")
         tracked = names("diff", "--name-only", "-z", "--no-renames", BASE)
+    marker = replay_marker_exempt()
+    if marker and marker in untracked:
+        untracked -= {marker}
+        print(f"fresh_staging_replay_marker_exempt={marker}")
     allowed = set(outer_staging_paths())
     exceptions = set()
     if mode == "staged":

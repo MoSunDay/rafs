@@ -87,3 +87,45 @@ def test_wrapped_publisher_cannot_substitute_published_generation(tmp_path, caps
     assert retained.is_dir() and workspace.is_dir()
     assert (workspace / "case/keep").read_bytes() == b"authenticated\n"
     assert "replay_materialization_result=PASS" not in capsys.readouterr().out
+
+
+def test_authenticated_replay_marker_is_outside_content_closure(tmp_path, monkeypatch):
+    import closeout_fresh_staging as staging
+    root = tmp_path / "workspace"
+    (root / "plans").mkdir(parents=True)
+    git(root, "init", "-q")
+    git(root, "config", "user.name", "Replay Test")
+    git(root, "config", "user.email", "replay@example.invalid")
+    (root / "plans/live.md").write_bytes(b"# live\n")
+    git(root, "add", "--", "plans")
+    git(root, "commit", "-qm", "base")
+    base = git(root, "rev-parse", "HEAD")
+    (root / ".closeout-replay.json").write_bytes(b"{}\n")
+    (root / "plans/evidence").mkdir()
+    (root / "plans/evidence/x.md").write_bytes(b"# new run artifact\n")
+    declared = "plans/evidence/x.md"
+    monkeypatch.setattr(staging, "ROOT", root)
+    monkeypatch.setattr(staging, "BASE", base)
+    monkeypatch.setattr(staging, "RUN_ID", "20990101T000000Z-01")
+    monkeypatch.setattr(staging, "RUN_REL", Path("plans/evidence/closeout/20990101T000000Z-01"))
+    monkeypatch.setattr(staging, "git_lines", lambda *a: [base])
+    monkeypatch.setattr(staging, "head_tree_paths", lambda: {"plans/live.md"})
+    monkeypatch.setattr(staging, "outer_staging_paths", lambda: frozenset({declared}))
+    monkeypatch.setattr(staging, "replay_marker_exempt", lambda: ".closeout-replay.json")
+    assert staging.fresh_staging("before") == []
+
+    monkeypatch.setattr(staging, "replay_marker_exempt", lambda: None)
+    errors = staging.fresh_staging("before")
+    assert ".closeout-replay.json" in " ".join(errors)
+
+
+def test_replay_marker_exempt_requires_authenticated_bundle(monkeypatch):
+    import closeout_fresh_staging as staging
+    monkeypatch.setattr(staging, "FRESH_MANIFEST", {
+        "replay_base": {"base_commit": "a" * 40, "bundle_sha256": None}})
+    assert staging.replay_marker_exempt() is None
+    monkeypatch.setattr(staging, "FRESH_MANIFEST", {
+        "replay_base": {"base_commit": "a" * 40, "bundle_sha256": "b" * 64}})
+    assert staging.replay_marker_exempt() == ".closeout-replay.json"
+    monkeypatch.setattr(staging, "FRESH_MANIFEST", {})
+    assert staging.replay_marker_exempt() is None
