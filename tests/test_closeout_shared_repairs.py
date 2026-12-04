@@ -20,6 +20,8 @@ sys.path.append(str(PARSERS))
 
 import closeout_checks as checks
 import closeout_config as config
+import closeout_fresh as fresh
+import closeout_fresh_staging
 import closeout_heads as heads
 import closeout_manifest as manifest_checks
 import closeout_state as state
@@ -36,6 +38,31 @@ EXPECTED_MARKDOWN = frozenset({
 })
 
 
+FRESH_MARKDOWN = frozenset({
+    "plans/001-requirements-and-contracts.md",
+    "plans/002-architecture-and-journal.md",
+    "plans/003-resilience-and-recovery.md",
+    "plans/004-snapshot-and-time-travel.md",
+    "plans/005-performance-and-release.md",
+    "plans/006-delivery-assurance.md",
+    "plans/007-production-equivalence-and-rollout.md",
+    "plans/README.md",
+    "plans/TODO.md",
+    "plans/adr/001-linux-native-and-fuse.md",
+    "plans/adr/002-on-disk-format-and-wal.md",
+    "plans/adr/003-resilience-and-recovery.md",
+    "plans/adr/004-cow-snapshot-lifecycle.md",
+    "plans/adr/005-time-travel-and-rollback.md",
+    "plans/adr/006-performance-and-release-gates.md",
+    "plans/evidence/README.md",
+})
+
+
+def expected_markdown():
+    """Markdown closure of whichever manifest generation config binds to."""
+    return FRESH_MARKDOWN if config.FRESH_RUN else EXPECTED_MARKDOWN
+
+
 def test_common_ignores_public_active_stage(monkeypatch):
     calls = []
     monkeypatch.setenv("CLOSEOUT_ACTIVE_STAGE", "preflight")
@@ -46,6 +73,9 @@ def test_common_ignores_public_active_stage(monkeypatch):
         calls.append(kwargs)
         return []
     monkeypatch.setattr(checks, "validate_heads", reconcile)
+    monkeypatch.setattr(fresh, "check_starting_inputs", lambda: [])
+    monkeypatch.setattr(fresh, "pass_claim", lambda: None)
+    monkeypatch.setattr(fresh, "unexecuted_errors", lambda allow=False: [])
     assert checks.common() == []
     assert calls == [{}]
 
@@ -125,7 +155,10 @@ def test_manifest_pass_invokes_final_finish_proof(monkeypatch):
         calls.append((name, current))
         return {}, ["raw_latest_not_zero=raw/07-final-state.txt"]
     monkeypatch.setattr(manifest_checks, "validate_log", validate)
-    errors = manifest_checks.check_manifest()
+    if config.FRESH_RUN:
+        errors = manifest_checks.pass_finish_errors(state.passed_manifest_state())
+    else:
+        errors = manifest_checks.check_manifest()
     assert calls == [(config.STAGE_LOGS["precommit"], True)]
     assert any(error.startswith("manifest_pass_without_successful_finish=")
                for error in errors)
@@ -159,14 +192,15 @@ def write_required_documents(root):
         path.write_text(f"# {Path(name).stem}\n", encoding="utf-8")
 
 
-def test_all_seven_markdown_inputs_are_indexed_snapshotted_and_staged(monkeypatch):
-    assert config.MARKDOWN_PASS_INPUTS == EXPECTED_MARKDOWN
+def test_all_markdown_inputs_are_indexed_snapshotted_and_staged(monkeypatch):
+    expected = expected_markdown()
+    assert config.MARKDOWN_PASS_INPUTS == expected
     monkeypatch.setattr(config, "archive_paths", lambda: frozenset())
-    assert EXPECTED_MARKDOWN <= config.index_paths()
-    assert EXPECTED_MARKDOWN <= config.snapshot_paths()
+    assert expected <= config.index_paths()
+    assert expected <= config.snapshot_paths()
     monkeypatch.setattr(config, "head_tree_paths", lambda: frozenset())
     monkeypatch.setattr(config, "git_lines", lambda *args: [])
-    assert EXPECTED_MARKDOWN <= config.outer_staging_paths()
+    assert expected <= config.outer_staging_paths()
 
 
 def test_markdown_content_change_changes_snapshot(tmp_path):
@@ -191,14 +225,14 @@ def test_common_markdown_command_binds_required_paths(monkeypatch):
     command, cwd, environment = commands[0]
     required = {item[len("--require="):] for item in command
                 if item.startswith("--require=")}
-    assert required == EXPECTED_MARKDOWN
+    assert required == expected_markdown()
     assert command[:2] == ("/usr/bin/python3", "-I")
     assert cwd == checks.ROOT and environment == checks.public_environment()
 
 
 def test_exact_staging_requires_all_markdown_inputs(monkeypatch):
     new = frozenset({str(config.RUN_REL / "manifest.json")})
-    outer = frozenset({str(config.README)}) | new | EXPECTED_MARKDOWN
+    outer = frozenset({str(config.README)}) | new | expected_markdown()
     monkeypatch.setattr(config, "BASE", config.BASE)
     monkeypatch.setattr(checks, "new_paths", lambda: new)
     monkeypatch.setattr(checks, "outer_staging_paths", lambda: outer)
@@ -219,8 +253,26 @@ def test_exact_staging_requires_all_markdown_inputs(monkeypatch):
         else:
             raise AssertionError(args)
         return SimpleNamespace(returncode=0, stdout=output)
+    def git_bytes(*args, **kwargs):
+        del kwargs
+        if args[1:7] == ("--no-optional-locks", "diff", "--cached",
+                         "--name-only", "-z", "--no-renames"):
+            output = ("\0".join(sorted(outer)) + "\0").encode()
+        elif args[1:3] in (("--no-optional-locks", "diff"),
+                           ("--no-optional-locks", "ls-files")):
+            output = b""
+        else:
+            raise AssertionError(args)
+        return SimpleNamespace(returncode=0, stdout=output, stderr=b"")
     monkeypatch.setattr(checks, "git_lines", lines)
     monkeypatch.setattr(checks, "git", git)
+    monkeypatch.setattr(closeout_fresh_staging, "git_lines", lines)
+    monkeypatch.setattr(closeout_fresh_staging, "git", git)
+    monkeypatch.setattr(closeout_fresh_staging, "head_tree_paths",
+                        lambda: frozenset())
+    monkeypatch.setattr(closeout_fresh_staging, "outer_staging_paths",
+                        lambda: outer)
+    monkeypatch.setattr(closeout_fresh_staging, "git_bytes", git_bytes)
     assert checks.staging("staged") == []
 
 
