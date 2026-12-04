@@ -273,4 +273,3 @@ def test_helper_snapshot_faults_close_every_already_created_fd(tmp_path, monkeyp
             os.fstat(descriptor)
     assert not output.exists()
     assert git(root, "diff", "--cached", "--name-only") == ""
-
