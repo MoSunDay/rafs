@@ -37,14 +37,16 @@
 ## 非门禁仓库验证/闭环记录
 
 <!-- closeout-run-registry:start -->
-- **历史/非当前运行：** [`20261127T122912Z-01`](closeout/20261127T122912Z-01/report.md)、[`20261127T133742Z-02`](closeout/20261127T133742Z-02/report.md)、[`20261128T011610Z-03`](closeout/20261128T011610Z-03/report.md)、[`20261128T065415Z-04`](closeout/20261128T065415Z-04/report.md)。以上运行全部仅作历史归档，`current_evidence_valid=false`；任何旧 PASS 均不是当前证据，也不得由本次运行继承。本次 raw00 逐文件记录其 94 个文件的路径和散列，注册门禁比较重放前后字节。
-- **`-05` 历史 fresh replay 登记（非当前源码证据）：** [`20261128T073900Z-05`](closeout/20261128T073900Z-05/report.md)。仅验证归档保全、日志/工具、35 项负控和精确路径闭包；有效性只由本次封存 raw00—raw07、119 项索引及 88 项精确暂存共同决定。范围为 archival/tool validation，`formal_evidence=false`，不表示产品构建、测试、M0、任务/Gate/GA 通过。
-- **不变边界：** T01—T27 **0/27**、E01—E27 **0/27**、G0—G6 **0/7**，G0 继续 blocked，发布保持 not ready；外部独立复核、外部信任锚及引入 commit/tree 均为 `pending_outer`。本记录排除且未吸收七个并发文档：`plans/003-resilience-and-recovery.md`、`plans/005-performance-and-release.md`、`plans/006-delivery-assurance.md`、`plans/007-production-equivalence-and-rollout.md`、`plans/README.md`、`plans/TODO.md`、`plans/adr/006-performance-and-release-gates.md`。007 的 `P-*`/`REL-*` 和未来生产 run 在实际执行前均为 `planned`，不得以目录、命令、schema 或模板冒充正式证据。
+- **历史/非当前运行：** [`20261127T122912Z-01`](closeout/20261127T122912Z-01/report.md)、[`20261127T133742Z-02`](closeout/20261127T133742Z-02/report.md)、[`20261128T011610Z-03`](closeout/20261128T011610Z-03/report.md)、[`20261128T065415Z-04`](closeout/20261128T065415Z-04/report.md)、[`20261128T073900Z-05`](closeout/20261128T073900Z-05/report.md)、[`20261204T150542Z-06`](closeout/20261204T150542Z-06/report.md)、[`20261204T151123Z-07`](closeout/20261204T151123Z-07/report.md)、[`20261204T151538Z-08`](closeout/20261204T151538Z-08/report.md)。历史身份仅用于不可变对账，不继承任何 PASS。
+- **新 run 初始化登记：** [`20261204T160556Z-09`](closeout/20261204T160556Z-09/report.md)。状态仅为 `initialized/not_run`，`run_valid=false`、`current_evidence_valid=false`；须由后续受控 finish、最终 exact staging 及独立 staged receipt 认证，目录创建本身不是证据。
+- **边界：** 不声称任何既有历史 run 已修复，不推进任务、Gate、GA 或发布。
 <!-- closeout-run-registry:end -->
 
-### 后续 fresh-run 工具修复与自包含重放（当前未封存）
+### 后续 fresh-run 工具修复与自包含重放（20261204T160556Z-09 已封存）
 
-当前工作树的 `tools/` 和 `tests/` 包含 `-05` 之后的待独立复核修复；它们**不是** `-05` 的封存内容，也不是一条新归档执行记录。后续源码、协议和文档变化已使 `-05` 对当前工作树成为历史/stale 参考；当前没有新的有效 fresh-run PASS。`-05` 的排除清单和旧结论仅描述该历史记录；后续 fresh-run 必须把七个主计划/ADR 文档纳入 `MARKDOWN_PASS_INPUTS`、起始输入和精确路径集合，不得继续把它们作为未绑定输入。当前源码的测试通过不等于新 run 已执行，更不等于产品或 Gate 通过。
+`-05` 之后 `tools/` 和 `tests/` 的修复由三次不可变失败记录驱动收敛：`-06`（preflight 链接检查误扫 run 内 `replay-inputs/` 字节副本，修复 `ec7557a`）、`-07`（协议必需的认证 `.closeout-replay.json` marker 被计为未声明 untracked，修复 `2262e19`）、`-08`（run 目录字节副本携带源文件 `tests/test_closeout_sealed_execution.py` 第 276 行的 EOF 空行，`fresh_staged_whitespace_exit=2`，修复 `2a5d5e4`，另以 `8f17681` 将共享修复控制对齐 fresh 绑定）。三者均为不可变归档，`run_valid=false`、`current_evidence_valid=false`。
+
+当前有效 fresh-run 为 [`20261204T160556Z-09`](closeout/20261204T160556Z-09/report.md)：自 BASE `ce3c8302ac4bd9704d65ea3cbe0b3e8c17821d32` 经认证重放（bundle `replay.json` sha256 `351d829648fafff84fbd1e5a43a7521e9ebaa82ad6c39cafc3f5eba0f2fde0e8`，coreutils+hashlib 本地双计算，非独立人工渠道）初始化，environment/archive/preflight/negative/index/verify/review/precommit 八阶段全 PASS（index 666 项），随后 `staged-receipt` 以 `receipt-pending-v1` 封存执行 exact staging（receipt sha256 `81db1e8f4c0e5589e5bffd62a619cf6ae032774247c41f41242fbac6b893ac0c`）并完成受控 finish；run 状态 `executed/finished`、`run_valid=true`、其 manifest 范围内 `current_evidence_valid=true`。该 PASS 范围为 closeout 工具/协议闭环验证，`formal_evidence=false`，不表示产品构建、测试、M0、任务/Gate/GA 通过；外部独立复核、外部信任锚及引入 commit/tree 仍为 `pending_outer`。`-05` 的排除清单和旧结论仅描述该历史记录；fresh-run 必须把主计划/ADR 文档纳入 `MARKDOWN_PASS_INPUTS`、起始输入和精确路径集合，不得作为未绑定输入。当前源码的测试通过不等于新 run 已执行，更不等于产品或 Gate 通过。
 
 后续记录须先在源仓库保存完整 BASE Git 对象、精确文件/目录/mode 和 worktree overlay，再通过独立渠道认证 bundle digest。以下为计划命令模板，尖括号字段必须由真实执行者填写，命令本身不产生执行证据：
 
