@@ -1,0 +1,22 @@
+# Planned replay transcript; initialization executed none of these commands.
+# Materialized replay requires the original bundle and external digest 201bcb07bb0c3c1f302f3fba77b30c1f4ecd4bcec81b6eee3b4fff7b3b5e4114.
+# Authenticate with new-run --bundle ORIGINAL_BUNDLE --bundle-sha256 201bcb07bb0c3c1f302f3fba77b30c1f4ecd4bcec81b6eee3b4fff7b3b5e4114 before initialization.
+# Run with /bin/bash from the authenticated repository root; replace only RECEIPT if needed.
+set -euo pipefail
+ROOT="$(/usr/bin/readlink -f -- "$PWD")" || exit 2
+RUN="$(/usr/bin/readlink -f -- "$ROOT/plans/evidence/closeout/20261204T151538Z-08")" || exit 2
+LAUNCHER="$RUN/tools/closeout_launcher.sh"
+RECEIPT="${TMPDIR:-/tmp}/closeout-receipt.json"
+"$LAUNCHER" "$RUN/tools/closeout_newrun.py" reconcile-history "$RUN"
+"$LAUNCHER" --bash "$RUN/tools/run_stage.sh" environment
+"$LAUNCHER" --bash "$RUN/tools/run_stage.sh" archive
+"$LAUNCHER" --bash "$RUN/tools/run_stage.sh" preflight
+"$LAUNCHER" --bash "$RUN/tools/run_stage.sh" negative
+"$LAUNCHER" --bash "$RUN/tools/run_stage.sh" index
+"$LAUNCHER" --bash "$RUN/tools/run_stage.sh" verify
+"$LAUNCHER" --bash "$RUN/tools/run_stage.sh" review
+"$LAUNCHER" --bash "$RUN/tools/run_stage.sh" precommit
+"$LAUNCHER" "$RUN/tools/closeout_newrun.py" staged-receipt --root "$ROOT" --output "$RECEIPT" "$RUN" -- /bin/bash "$RUN/tools/run_stage.sh" stage
+RECEIPT_SHA256="$(/usr/bin/sha256sum -- "$RECEIPT")"; RECEIPT_SHA256="${RECEIPT_SHA256%% *}"
+"$LAUNCHER" "$RUN/tools/closeout_newrun.py" finish-staged --root "$ROOT" --receipt "$RECEIPT" --receipt-sha256 "$RECEIPT_SHA256" "$RUN"
+# No commit, external review, trust anchor, Gate, or GA is implied.
