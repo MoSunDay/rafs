@@ -42,15 +42,21 @@ def anchors(path, cache):
     return cache[path]
 
 
+RUN_COPY_PATTERN = re.compile(
+    r"plans/evidence/closeout/[0-9]{8}T[0-9]{6}Z-[0-9]{2}")
+
+
 def enumerate_markdown(root):
+    """List live markdown; authenticated byte copies are not live documents."""
     files = []
     errors = []
+    skipped = []
     plans = root / "plans"
     try:
         if not stat.S_ISDIR(plans.lstat().st_mode):
-            return files, ["markdown_not_real_directory=plans"]
+            return files, ["markdown_not_real_directory=plans"], skipped
     except OSError as exc:
-        return files, [f"markdown_traversal_error=plans:{exc}"]
+        return files, [f"markdown_traversal_error=plans:{exc}"], skipped
     def walk(directory):
         try:
             with os.scandir(directory) as entries:
@@ -60,6 +66,13 @@ def enumerate_markdown(root):
                     relative = path.relative_to(root)
                     mode = entry.stat(follow_symlinks=False).st_mode
                     if stat.S_ISDIR(mode):
+                        # A run's replay-inputs subtree stores hash-authenticated
+                        # source copies; their relative links belong to the
+                        # original location, never to the copy's own position.
+                        if relative.name == "replay-inputs" and \
+                                RUN_COPY_PATTERN.fullmatch(relative.parent.as_posix()):
+                            skipped.append(relative.as_posix())
+                            continue
                         walk(path)
                     elif stat.S_ISREG(mode):
                         if path.suffix == ".md":
@@ -69,7 +82,7 @@ def enumerate_markdown(root):
         except OSError as exc:
             errors.append(f"markdown_traversal_error={directory.relative_to(root)}:{exc}")
     walk(plans)
-    return sorted(files), errors
+    return sorted(files), errors, skipped
 
 
 def destination_mode(root, destination):
@@ -89,7 +102,7 @@ def destination_mode(root, destination):
 
 def check(root, required=()):
     root = Path(os.path.abspath(root))
-    files, errors = enumerate_markdown(root)
+    files, errors, skipped = enumerate_markdown(root)
     required = tuple(sorted(set(required)))
     present = {path.relative_to(root).as_posix() for path in files}
     for name in required:
@@ -150,6 +163,9 @@ def check(root, required=()):
                 if unquote(fragment) not in values:
                     errors.append(f"{relative}:{line}: missing fragment: {target}")
     print(f"markdown_files={len(files)}")
+    print(f"markdown_replay_input_copies_skipped={len(skipped)}")
+    for copied in skipped:
+        print(f"markdown_replay_input_copy_skipped={copied}")
     print(f"local_links_checked={links_checked}")
     print(f"fragments_checked={fragments_checked}")
     print(f"errors={len(errors)}")
