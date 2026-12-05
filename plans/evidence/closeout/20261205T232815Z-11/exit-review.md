@@ -1,0 +1,3 @@
+# Exit review 20261205T232815Z-11
+
+Executor-prepared boundary review; external review and trust anchor remain pending_outer. Scope: register the next sealed fresh-run attempt from the current head and record in known-issues the integration-head adjudication that exactly two pending_outer preflight residuals (fresh_run_not_current_pass, staged_receipt_command_identity_mismatch) are protocol-inherent after any registration commit, so future auditors can release on them without treating them as regressions. Formal product evidence stays false; T01-T27 0/27, E01-E27 0/27, G0-G6 0/7, G0 blocked, release not ready - all unchanged; no Gate or GA advancement is implied.
