@@ -1,0 +1,11 @@
+# Controlled closeout replay 20261205T143915Z-10
+
+**CONTROLLED RUN PASS.**
+Controlled execution and exact staging passed. This is not product release evidence; formal evidence, Gates, GA and release remain unadvanced.
+publication_generation=839eb272ddb88f6ef80ab80620290bd4e48850bb4a9da18862abea791a818e7d
+visibility_exchange_order=index_first
+visibility_intermediate_state=recoverable_mixed_not_current_evidence
+cross_index_worktree_atomic=false
+current_evidence_authority=closeout_finish.bound_receipt_errors
+static_manifest_or_git_show_index_is_current_evidence=false
+staged_receipt_sha256=839eb272ddb88f6ef80ab80620290bd4e48850bb4a9da18862abea791a818e7d

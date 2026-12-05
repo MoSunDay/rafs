@@ -37,8 +37,8 @@
 ## 非门禁仓库验证/闭环记录
 
 <!-- closeout-run-registry:start -->
-- **历史/非当前运行：** [`20261127T122912Z-01`](closeout/20261127T122912Z-01/report.md)、[`20261127T133742Z-02`](closeout/20261127T133742Z-02/report.md)、[`20261128T011610Z-03`](closeout/20261128T011610Z-03/report.md)、[`20261128T065415Z-04`](closeout/20261128T065415Z-04/report.md)、[`20261128T073900Z-05`](closeout/20261128T073900Z-05/report.md)、[`20261204T150542Z-06`](closeout/20261204T150542Z-06/report.md)、[`20261204T151123Z-07`](closeout/20261204T151123Z-07/report.md)、[`20261204T151538Z-08`](closeout/20261204T151538Z-08/report.md)。历史身份仅用于不可变对账，不继承任何 PASS。
-- **新 run 初始化登记：** [`20261204T160556Z-09`](closeout/20261204T160556Z-09/report.md)。状态仅为 `initialized/not_run`，`run_valid=false`、`current_evidence_valid=false`；须由后续受控 finish、最终 exact staging 及独立 staged receipt 认证，目录创建本身不是证据。
+- **历史/非当前运行：** [`20261127T122912Z-01`](closeout/20261127T122912Z-01/report.md)、[`20261127T133742Z-02`](closeout/20261127T133742Z-02/report.md)、[`20261128T011610Z-03`](closeout/20261128T011610Z-03/report.md)、[`20261128T065415Z-04`](closeout/20261128T065415Z-04/report.md)、[`20261128T073900Z-05`](closeout/20261128T073900Z-05/report.md)、[`20261204T150542Z-06`](closeout/20261204T150542Z-06/report.md)、[`20261204T151123Z-07`](closeout/20261204T151123Z-07/report.md)、[`20261204T151538Z-08`](closeout/20261204T151538Z-08/report.md)、[`20261204T160556Z-09`](closeout/20261204T160556Z-09/report.md)。历史身份仅用于不可变对账，不继承任何 PASS。
+- **新 run 初始化登记：** [`20261205T143915Z-10`](closeout/20261205T143915Z-10/report.md)。状态仅为 `initialized/not_run`，`run_valid=false`、`current_evidence_valid=false`；须由后续受控 finish、最终 exact staging 及独立 staged receipt 认证，目录创建本身不是证据。
 - **边界：** 不声称任何既有历史 run 已修复，不推进任务、Gate、GA 或发布。
 <!-- closeout-run-registry:end -->
 
