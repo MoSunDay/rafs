@@ -44,6 +44,9 @@ def copied_repository(tmp_path):
     for name in TREES:
         shutil.copytree(ROOT / name, tmp_path / name,
                         ignore=shutil.ignore_patterns("__pycache__"))
+    root_attributes = ROOT / ".gitattributes"
+    if root_attributes.exists():
+        shutil.copy(root_attributes, tmp_path / ".gitattributes")
     return tmp_path
 
 
