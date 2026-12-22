@@ -1,0 +1,14 @@
+[package]
+name = "rafs-storage"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rafs-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ahash.workspace = true
+parking_lot.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

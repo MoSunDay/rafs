@@ -1,0 +1,21 @@
+[package]
+name = "rafs-engine"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rafs-core.workspace = true
+rafs-storage.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+parking_lot.workspace = true
+glob.workspace = true
+walkdir.workspace = true
+ahash.workspace = true
+rayon.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+rand.workspace = true
+libc.workspace = true

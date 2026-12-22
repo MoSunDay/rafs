@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/rafs-core",
+    "crates/rafs-storage",
+    "crates/rafs-engine",
+    "crates/rafs-fuse",
+    "crates/rafs-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[workspace.dependencies]
+rafs-core = { path = "crates/rafs-core" }
+rafs-storage = { path = "crates/rafs-storage" }
+rafs-engine = { path = "crates/rafs-engine" }
+rafs-fuse = { path = "crates/rafs-fuse" }
+serde = { version = "1.0.229", features = ["derive", "rc"] }
+serde_json = "1.0.151"
+crc32fast = "1.5.0"
+sha2 = "0.10.9"
+libc = "0.2.189"
+clap = { version = "4.6.4", features = ["derive"] }
+parking_lot = "0.12.5"
+glob = "0.3.4"
+walkdir = "2.5.0"
+tempfile = "3.27.0"
+rand = "0.9.5"
+ahash = "0.8.12"
+rayon = "1.12.0"

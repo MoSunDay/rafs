@@ -1,0 +1,20 @@
+[package]
+name = "rafs-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "rafs"
+path = "src/main.rs"
+
+[dependencies]
+rafs-core.workspace = true
+rafs-storage.workspace = true
+rafs-engine.workspace = true
+rafs-fuse.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

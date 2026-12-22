@@ -24,6 +24,8 @@
 | [005-performance-and-release.md](005-performance-and-release.md) | 原生性能矩阵、回归门槛、长稳、升级与 RC 发布规划 | 计划草案，待评审 |
 | [006-delivery-assurance.md](006-delivery-assurance.md) | 资源承诺、独立 QA/领域签署、量化质量、追踪与证据失效、供应链、安全及生产运维的权威门禁 | 跨领域契约，待 M0 落实与签署 |
 | [007-production-equivalence-and-rollout.md](007-production-equivalence-and-rollout.md) | 同一 RC 生产等价演练、受控金丝雀/分批放量、回退验证与 GA 五类授权 | 计划草案，未执行、未放量、未 GA |
+| [008-ai-cow-and-multi-agent.md](008-ai-cow-and-multi-agent.md) | 面向 AI 多 Agent 的 O(1) 可写 COW 分支、Reflink、Diff/Merge、护栏配额与 FUSE3 实时挂载规范 | 架构增补基线 |
+| [adr/007-writable-cow-branches-and-ai-primitives.md](adr/007-writable-cow-branches-and-ai-primitives.md) | ADR-007：纯函数式持久化 COW 树、AI 治理原语与零 C 依赖 FUSE3 挂载决策 | 架构增补决策 |
 | [TODO.md](TODO.md) | M0—M6、T01—T27 执行清单及 G0—G6 退出口径 | 全部任务未开始 |
 | [evidence/README.md](evidence/README.md) | E01—E27 登记槽位、签名根 manifest、stale/失效和独立 verify 规则 | 全部证据待产生 |
 
