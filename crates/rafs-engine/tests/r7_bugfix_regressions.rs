@@ -342,22 +342,24 @@ fn r7_25_2_rwal2_create_checkpoint_and_nonempty_wal_summary_fast_open_beat_full_
     assert_eq!(sum2.audit_log.len(), vs2.audit_log.len());
     assert!(run_fsck_image(&img).unwrap().ok);
 
-    // After a tree mutation in WAL, fast CLI write helpers must safely return None (fallback).
+    // Round-12: after a tree mutation in WAL, fast CLI checkpoint now succeeds via tree-only root_hash!
     let (v_mut, _) = open_volume_handle(&img).unwrap();
     vol_write_file(&v_mut, "dev", "/after_fast.txt", 0, b"hello", true, None).unwrap();
     drop(v_mut);
-    let fallback_ck = rafs_engine::try_fast_create_checkpoint(
+    let fast_ck = rafs_engine::try_fast_create_checkpoint(
         &img,
         &CheckpointRequest {
             branch: "dev".into(),
             agent_id: "a2".into(),
             task_id: "t2".into(),
             step: 100,
-            tool_name: "fallback".into(),
+            tool_name: "dirty-fast".into(),
             reason: "after-write".into(),
             pinned: false,
         },
-    ).unwrap();
-    assert!(fallback_ck.is_none(), "tree-mutating WAL must trigger full-open fallback");
+    ).unwrap().expect("Round-12 fast checkpoint on dirty WAL branch");
+    let (_, vs3, _) = open_volume_image_readonly(&img).unwrap();
+    assert_eq!(vs3.snapshots[&fast_ck.snapshot_name].meta.root_hash, vs3.branches["dev"].tree.root.tree_hash);
+    assert_eq!(rafs_engine::read_file_fast(&img, &fast_ck.snapshot_name, "/after_fast.txt").unwrap(), b"hello");
     assert!(run_fsck_image(&img).unwrap().ok);
 }

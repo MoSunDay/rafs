@@ -221,6 +221,14 @@ pub fn try_export_stream_fast(
                     record_delta(edge_delta, &mut wal_extents, &mut wal_sha, &mut bumped)?;
                     saw_wal_write = true;
                 }
+                WalMutation::ImportDelta3(op) => {
+                    record_delta(&op.storage_delta, &mut wal_extents, &mut wal_sha, &mut bumped)?;
+                    saw_wal_write = true;
+                }
+                WalMutation::ImportDirBatch(op) => {
+                    record_delta(&op.storage_delta, &mut wal_extents, &mut wal_sha, &mut bumped)?;
+                    saw_wal_write = true;
+                }
                 WalMutation::CreateSnapshot { .. } | WalMutation::CreateCheckpoint { .. } => {
                     if saw_wal_write { snap_after_write = true; }
                 }

@@ -1,5 +1,5 @@
 pub use crate::detached_fh::{
-    detached_fh_len, get_detached_node_attr, get_detached_node_xattr, has_open_fh_for_path,
+    alloc_detached_reopen_fh, detached_fh_len, get_detached_node_attr, get_detached_node_xattr, has_open_fh_for_path,
     is_detached_fh, list_detached_node_xattr, punch_hole_detached_fh, read_detached_fh,
     remove_detached_node_xattr, set_detached_node_xattr, setattr_detached_fh,
     setattr_detached_node, write_detached_fh,
@@ -702,7 +702,13 @@ pub fn resolve_parent_ino(table: &InodeTable, target: &NodeTarget) -> u64 {
                 match &table.mode {
                     MountMode::SingleBranch(_) => INO_ROOT,
                     MountMode::MultiBranch => {
-                        if *is_snapshot { INO_SNAPSHOTS_DIR } else { INO_BRANCHES_DIR }
+                        if *is_snapshot {
+                            INO_SNAPSHOTS_DIR
+                        } else if ref_name == "main" {
+                            INO_ROOT
+                        } else {
+                            INO_BRANCHES_DIR
+                        }
                     }
                 }
             } else {

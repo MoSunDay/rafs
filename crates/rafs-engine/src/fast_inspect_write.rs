@@ -13,15 +13,17 @@ use crate::state::{open_volume_image_readonly, StorageDelta, WalMutation};
 use crate::tree::{compute_file_content_hash, compute_node_tree_hash_with_owner, count_tree_inodes, lookup_node, validate_parent_dir_exists, BlockMap, BlockRef, NodeKind};
 use crate::tree_reader::{read_rbin3_trees_with_head, try_replay_wal_tree_only};
 use crate::wal_codec::{decode_wal_mutation, encode_wal_mutation};
-use rafs_core::{compute_crc32c, compute_sha256, encode_extent_header, hash_to_hex, normalize_path, now_ms, split_path_components, AuditEvent, AuditOp, ExtentHeader, HealthState, RafsError, RafsResult, BLOCK_SIZE, EXTENT_HEADER_SIZE};
+use rafs_core::{compute_crc32c, compute_sha256, encode_extent_header, hash_to_hex, normalize_path, now_ms, split_path_components, AuditEvent, AuditOp, ExtentHeader, HealthState, RafsError, RafsResult, BLOCK_SIZE, EXTENT_HEADER_SIZE, WAL_HEADER_SIZE};
 use rafs_storage::{
-    align_up, append_wal_record_raw, open_storage_rw_header, probe_storage_readonly_header, scan_wal_records, write_all_at, ExtentRecord, GcReclaimStats, StorageDeltaRecord, EXTENT_ALIGN,
+    align_up, append_wal_record_raw, open_storage_rw_header, probe_storage_readonly_header, scan_wal_records, sync_container, write_all_at, ExtentRecord, GcReclaimStats, StorageDeltaRecord, EXTENT_ALIGN,
 };
 use std::path::Path;
 
 fn resolve_exact_branch_metrics(view: &FastRefView, br: &FastBranchView) -> Option<BinRefMetrics> {
-    if !view.refcounts_mutated {
-        if let Some(m) = br.metrics.as_ref() {
+    if let Some(m) = br.metrics.as_ref() {
+        let exact = (!view.pre_ckpt_rc_inc && !view.pre_ckpt_rc_dec)
+            || (m.exclusive_bytes == 0 && !view.pre_ckpt_rc_dec);
+        if exact {
             return Some(m.clone());
         }
     }
@@ -52,6 +54,22 @@ pub fn compute_branch_usage_fast(path: &Path, branch: &str) -> RafsResult<Branch
                 policy: br.meta.quota.clone(),
             });
         }
+        if let Some(base_name) = br.overlay_base_snap.as_deref() {
+            if let Some(base_m) = view.snapshots.get(base_name).and_then(|s| s.metrics.as_ref()) {
+                if let Some((meta, _, m)) = crate::fast_quota_inspect::try_fast_dirty_overlay_metrics(
+                    &file, &sb, branch, base_name, base_m,
+                )? {
+                    return Ok(BranchUsage {
+                        branch: branch.to_string(),
+                        logical_bytes: m.logical_bytes,
+                        shared_bytes: m.shared_bytes,
+                        exclusive_cow_bytes: m.exclusive_bytes,
+                        inode_count: m.inode_count,
+                        policy: meta.quota,
+                    });
+                }
+            }
+        }
     }
     let (store, state, _) = open_volume_image_readonly(path)?;
     compute_branch_usage(&store, &state, branch)
@@ -75,6 +93,23 @@ pub fn inspect_branch_fast(path: &Path, name: &str) -> RafsResult<BranchInspect>
                 ancestor_snapshots: br.ancestor_snapshots.clone(),
             });
         }
+        if let Some(base_name) = br.overlay_base_snap.as_deref() {
+            if let Some(base_m) = view.snapshots.get(base_name).and_then(|s| s.metrics.as_ref()) {
+                if let Some((meta, ancestors, m)) = crate::fast_quota_inspect::try_fast_dirty_overlay_metrics(
+                    &file, &sb, name, base_name, base_m,
+                )? {
+                    return Ok(BranchInspect {
+                        meta,
+                        inode_count: m.inode_count,
+                        logical_bytes: m.logical_bytes,
+                        shared_bytes: m.shared_bytes,
+                        exclusive_cow_bytes: m.exclusive_bytes,
+                        unique_extents: m.unique_extents,
+                        ancestor_snapshots: ancestors,
+                    });
+                }
+            }
+        }
     }
     let (store, state, _) = open_volume_image_readonly(path)?;
     inspect_branch(&store, &state, name)
@@ -87,8 +122,10 @@ pub fn inspect_snapshot_fast(path: &Path, name: &str) -> RafsResult<SnapshotInsp
             .snapshots
             .get(name)
             .ok_or_else(|| RafsError::NotFound(format!("snapshot '{name}' not found")))?;
-        if !view.refcounts_mutated {
-            if let Some(m) = sn.metrics.as_ref() {
+        if let Some(m) = sn.metrics.as_ref() {
+            let exact = (!view.pre_ckpt_rc_inc && !view.pre_ckpt_rc_dec)
+                || (m.exclusive_bytes == 0 && !view.pre_ckpt_rc_dec);
+            if exact {
                 return Ok(SnapshotInspect {
                     meta: sn.meta.clone(),
                     file_blocks: m.file_blocks,
@@ -96,6 +133,25 @@ pub fn inspect_snapshot_fast(path: &Path, name: &str) -> RafsResult<SnapshotInsp
                     logical_bytes: m.logical_bytes,
                     exclusive_bytes: m.exclusive_bytes,
                 });
+            }
+        }
+        if let Some(base_name) = sn.overlay_base_snap.as_deref() {
+            if let Some(base_m) = view.snapshots.get(base_name).and_then(|s| s.metrics.as_ref()) {
+                if sn.own_extents_empty {
+                    let m = overlay_metrics_from_base(base_m);
+                    return Ok(SnapshotInspect {
+                        meta: sn.meta.clone(),
+                        file_blocks: m.file_blocks,
+                        unique_extents: m.unique_extents,
+                        logical_bytes: m.logical_bytes,
+                        exclusive_bytes: m.exclusive_bytes,
+                    });
+                }
+                if let Some(insp) = crate::fast_snap_inspect::try_fast_inspect_dirty_snapshot(
+                    &file, &sb, name, base_name, base_m,
+                )? {
+                    return Ok(insp);
+                }
             }
         }
     }
@@ -150,8 +206,9 @@ pub fn try_fast_reap_expired_branches(
         return Ok(None);
     }
     let mut next_audit = view.next_audit_seq;
-    let mut reaped = Vec::with_capacity(to_reap.len());
-    for name in to_reap {
+    let mut payloads = Vec::with_capacity(to_reap.len());
+    let mut total_wal_bytes = 0u64;
+    for name in &to_reap {
         let audit = AuditEvent {
             seq: next_audit,
             ts_ms: now,
@@ -163,14 +220,23 @@ pub fn try_fast_reap_expired_branches(
             new_hash: None,
             detail: format!("auto-reaped expired branch '{name}'"),
         };
+        next_audit = next_audit.saturating_add(1);
         let wal_mut = WalMutation::DeleteBranch { name: name.clone(), audit: Some(audit) };
         let payload = encode_wal_mutation(&wal_mut)?;
-        match append_wal_record_raw(&file, &sb, wal_cursor, next_tx, next_seq, &payload)? {
+        total_wal_bytes = total_wal_bytes.saturating_add(WAL_HEADER_SIZE as u64 + payload.len() as u64 + 4);
+        payloads.push(payload);
+    }
+    let wal_end = sb.wal_region_offset + sb.wal_region_size;
+    if wal_cursor.saturating_add(total_wal_bytes).saturating_add(4) > wal_end {
+        return Ok(None);
+    }
+    let mut reaped = Vec::with_capacity(to_reap.len());
+    for (name, payload) in to_reap.into_iter().zip(payloads.iter()) {
+        match append_wal_record_raw(&file, &sb, wal_cursor, next_tx, next_seq, payload)? {
             Some(new_cursor) => {
                 wal_cursor = new_cursor;
                 next_tx = next_tx.saturating_add(1);
                 next_seq = next_seq.saturating_add(1);
-                next_audit = next_audit.saturating_add(1);
                 reaped.push(name);
             }
             None => return Ok(None),
@@ -328,9 +394,6 @@ pub fn try_fast_write_file(
         }
         pos += take;
     }
-    if !batch_buf.is_empty() {
-        write_all_at(&file, first_off, &batch_buf)?;
-    }
     let new_size = if data.is_empty() { 0 } else { offset.saturating_add(data.len() as u64) };
     let content_hash = compute_file_content_hash(new_size, &blocks_map);
     let kind_for_hash = NodeKind::File { size: new_size, blocks: BlockMap::from(blocks_map), content_hash: content_hash.clone() };
@@ -379,6 +442,15 @@ pub fn try_fast_write_file(
         own_extents_delta,
     };
     let payload = encode_wal_mutation(&wal_mut)?;
+    let frame_size = WAL_HEADER_SIZE as u64 + payload.len() as u64 + 4;
+    let wal_end = sb.wal_region_offset + sb.wal_region_size;
+    if scan.valid_end_offset.saturating_add(frame_size).saturating_add(4) > wal_end {
+        return Ok(None);
+    }
+    if !batch_buf.is_empty() {
+        write_all_at(&file, first_off, &batch_buf)?;
+        sync_container(&file)?;
+    }
     match append_wal_record_raw(&file, &sb, scan.valid_end_offset, max_tx.saturating_add(1), last_seq.saturating_add(1), &payload) {
         Ok(Some(_)) => Ok(Some(WriteSummary {
             bytes_written: data.len(),

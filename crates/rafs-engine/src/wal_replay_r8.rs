@@ -338,3 +338,41 @@ pub(crate) fn replay_meta_policy(
     }
     Ok(())
 }
+
+pub(crate) fn filter_wal_extents_to_verify<'a>(
+    candidates: Vec<(usize, &'a rafs_storage::ExtentRecord)>,
+) -> Vec<(usize, &'a rafs_storage::ExtentRecord)> {
+    // R13-BUG-09: An extent upserted in WAL frame i may be freed by a later frame (via
+    // TruncateFile, PunchHole, refcount_deltas, DeleteBranch, DeleteSnapshot) and have its
+    // disk slot [offset, offset+alloc_len) lawfully reused by a later WAL frame j > i.
+    // Skip CRC pre-verification for any superseded extent whose physical disk range overlaps
+    // a strictly newer WAL upsert (the newer upsert itself is still verified).
+    if candidates.len() <= 1 {
+        return candidates;
+    }
+    let mut intervals: Vec<(u64, u64, usize, usize)> = candidates
+        .iter()
+        .enumerate()
+        .map(|(k, &(fidx, ext))| (ext.offset, ext.offset.saturating_add(ext.alloc_len), fidx, k))
+        .collect();
+    intervals.sort_unstable_by_key(|&(start, end, fidx, _)| (start, end, fidx));
+    let mut overwritten = vec![false; candidates.len()];
+    for i in 0..intervals.len() {
+        let (_, end_i, fidx_i, ki) = intervals[i];
+        let mut j = i + 1;
+        while j < intervals.len() && intervals[j].0 < end_i {
+            let fidx_j = intervals[j].2;
+            if fidx_j > fidx_i {
+                overwritten[ki] = true;
+            } else if fidx_i > fidx_j {
+                overwritten[intervals[j].3] = true;
+            }
+            j += 1;
+        }
+    }
+    candidates
+        .into_iter()
+        .enumerate()
+        .filter_map(|(k, item)| if overwritten[k] { None } else { Some(item) })
+        .collect()
+}

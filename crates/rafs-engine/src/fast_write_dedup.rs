@@ -4,6 +4,7 @@ use crate::dedup_index_disk::{
     lookup_dedup_sha256_on_disk, read_verified_extent_payload_from_file,
     replay_wal_for_fast_write, resolve_live_extent, RBIN3_FLAG_DEDUP_INDEX,
 };
+use crate::fast_quota_inspect::check_fast_overlay_exclusive_quota;
 use crate::guardrail::{enforce_guardrails, GuardOp};
 use crate::state::{StorageDelta, WalMutation};
 use crate::tree::{
@@ -16,11 +17,11 @@ use ahash::AHashMap;
 use rafs_core::{
     compute_crc32c, compute_sha256, encode_extent_header, hash_to_hex, normalize_path, now_ms,
     split_path_components, AuditEvent, AuditOp, ExtentHeader, ExtentId, HealthState, RafsError,
-    RafsResult, BLOCK_SIZE, EXTENT_HEADER_SIZE,
+    RafsResult, BLOCK_SIZE, EXTENT_HEADER_SIZE, WAL_HEADER_SIZE,
 };
 use rafs_storage::{
-    align_up, append_wal_record_raw, open_storage_rw_header, write_all_at, ExtentRecord,
-    EXTENT_ALIGN,
+    align_up, append_wal_record_raw, open_storage_rw_header, sync_container, write_all_at,
+    ExtentRecord, EXTENT_ALIGN,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -73,9 +74,6 @@ pub fn try_fast_write_file_v2(
     }
     enforce_guardrails(&mut state, branch, GuardOp::Write, &norm, agent_id.clone())?;
     let br = &state.branches[branch];
-    if br.meta.quota.max_exclusive_bytes.is_some() {
-        return Ok(None);
-    }
     validate_parent_dir_exists(&br.tree.root, &comps)?;
 
     let (inode_id, next_inode_id, mode, uid, gid, xattrs, add_ino, old_size, old_blocks, old_hash) =
@@ -109,6 +107,14 @@ pub fn try_fast_write_file_v2(
             Err(e) => return Err(e),
         };
 
+    if br.meta.quota.max_exclusive_bytes.is_some()
+        && check_fast_overlay_exclusive_quota(
+            &file, &sb, &hdr, &state, &wal, branch, &old_blocks, offset, data,
+        )?
+        .is_none()
+    {
+        return Ok(None);
+    }
     if let Some(max_inodes) = br.meta.quota.max_inodes {
         let req = count_tree_inodes(&br.tree.root).saturating_add(add_ino);
         if req > max_inodes {
@@ -268,10 +274,6 @@ pub fn try_fast_write_file_v2(
         }
     }
 
-    if !batch_buf.is_empty() {
-        write_all_at(&file, first_off, &batch_buf)?;
-    }
-
     let new_size = if data.is_empty() {
         old_size
     } else {
@@ -339,6 +341,15 @@ pub fn try_fast_write_file_v2(
         own_extents_delta,
     };
     let payload = encode_wal_mutation(&wal_mut)?;
+    let frame_size = WAL_HEADER_SIZE as u64 + payload.len() as u64 + 4;
+    let wal_end = sb.wal_region_offset + sb.wal_region_size;
+    if wal.valid_end_offset.saturating_add(frame_size).saturating_add(4) > wal_end {
+        return Ok(None);
+    }
+    if !batch_buf.is_empty() {
+        write_all_at(&file, first_off, &batch_buf)?;
+        sync_container(&file)?;
+    }
     match append_wal_record_raw(
         &file, &sb, wal.valid_end_offset, wal.max_tx.saturating_add(1), wal.last_seq.saturating_add(1), &payload,
     ) {

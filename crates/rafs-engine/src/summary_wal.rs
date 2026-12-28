@@ -168,156 +168,152 @@ pub(crate) fn replay_snapshot_record(
     Ok(())
 }
 
-fn try_overlay_wal_on_summary(summary: &mut VolumeSummary, mutation: WalMutation) -> bool {
+fn push_sum_audit(log: &mut Vec<AuditEvent>, ev: Option<AuditEvent>) {
+    if let Some(e) = ev {
+        log.push(e);
+    }
+}
+
+pub(crate) fn apply_wal_meta_to_summary(summary: &mut VolumeSummary, mutation: &WalMutation) {
     match mutation {
-        WalMutation::CreateSnapshot { meta, source_branch, audit } => {
-            if summary.full_branches.contains(&source_branch) {
-                summary.full_snapshots.insert(meta.name.clone());
-            } else if summary.empty_overlay_branches.contains(&source_branch) {
-                summary.empty_overlay_snapshots.insert(meta.name.clone());
-            }
-            summary.snapshots.insert(meta.name.clone(), meta);
-            if let Some(ev) = audit { summary.audit_log.push(ev); }
-            true
+        WalMutation::CreateSnapshot { meta, audit, .. } => {
+            summary.snapshots.insert(meta.name.clone(), meta.clone());
+            push_sum_audit(&mut summary.audit_log, audit.clone());
         }
-        WalMutation::ForkBranch { source_ref, meta, audit, .. } => {
-            if summary.full_snapshots.contains(&source_ref) {
-                summary.empty_overlay_branches.insert(meta.name.clone());
-            } else {
-                summary.empty_overlay_branches.remove(&meta.name);
-            }
-            summary.branches.insert(meta.name.clone(), meta);
-            if let Some(ev) = audit { summary.audit_log.push(ev); }
-            true
+        WalMutation::CreateCheckpoint { meta, snap_meta, snap_audit, ckpt_audit, .. } => {
+            summary.snapshots.insert(snap_meta.name.clone(), snap_meta.clone());
+            summary.checkpoints.push(meta.clone());
+            push_sum_audit(&mut summary.audit_log, snap_audit.clone());
+            push_sum_audit(&mut summary.audit_log, ckpt_audit.clone());
+        }
+        WalMutation::ForkBranch { meta, audit, .. } => {
+            summary.branches.insert(meta.name.clone(), meta.clone());
+            push_sum_audit(&mut summary.audit_log, audit.clone());
         }
         WalMutation::DeleteBranch { name, audit } => {
-            if !summary.empty_overlay_branches.remove(&name) {
-                return false;
+            summary.branches.remove(name);
+            push_sum_audit(&mut summary.audit_log, audit.clone());
+        }
+        WalMutation::WriteFileBlocks { branch, updated_at_ms, audit, .. }
+        | WalMutation::ApplyNode { branch, updated_at_ms, audit, .. }
+        | WalMutation::TruncateFile { branch, updated_at_ms, audit, .. }
+        | WalMutation::PunchHole { branch, updated_at_ms, audit, .. }
+        | WalMutation::SetNodeMeta { branch, updated_at_ms, audit, .. }
+        | WalMutation::Hardlink { branch, updated_at_ms, audit, .. }
+        | WalMutation::RenamePath { branch, updated_at_ms, audit, .. } => {
+            if let Some(bm) = summary.branches.get_mut(branch) {
+                bm.updated_at_ms = *updated_at_ms;
             }
-            summary.branches.remove(&name);
-            if let Some(ev) = audit { summary.audit_log.push(ev); }
-            true
+            push_sum_audit(&mut summary.audit_log, audit.clone());
+        }
+        WalMutation::ReflinkRange { dst_branch, updated_at_ms, audit, .. } => {
+            if let Some(bm) = summary.branches.get_mut(dst_branch) {
+                bm.updated_at_ms = *updated_at_ms;
+            }
+            push_sum_audit(&mut summary.audit_log, audit.clone());
+        }
+        WalMutation::ImportDelta3(op) => {
+            if op.as_branch {
+                if let Some(bm) = &op.branch_meta {
+                    summary.branches.insert(op.import_name.clone(), bm.clone());
+                }
+            } else if let Some(sm) = &op.snapshot_meta {
+                summary.snapshots.insert(op.import_name.clone(), sm.clone());
+            }
+            push_sum_audit(&mut summary.audit_log, op.audit.clone());
+        }
+        WalMutation::ImportDirBatch(op) => {
+            if let Some(bm) = summary.branches.get_mut(&op.branch) {
+                bm.updated_at_ms = op.updated_at_ms;
+            }
         }
         WalMutation::MetaPolicy { op, updated_at_ms, audit, .. } => {
             match op {
                 MetaPolicyOp::SetSnapshotPin { name, pinned } => {
-                    if let Some(s) = summary.snapshots.get_mut(&name) { s.pinned = pinned; }
+                    if let Some(s) = summary.snapshots.get_mut(name) { s.pinned = *pinned; }
                 }
                 MetaPolicyOp::AddGuardrail { rule } => {
                     summary.guardrails.retain(|r| r.id != rule.id);
-                    summary.guardrails.push(rule);
+                    summary.guardrails.push(rule.clone());
                 }
                 MetaPolicyOp::RemoveGuardrail { rule_id } => {
-                    summary.guardrails.retain(|r| r.id != rule_id);
+                    summary.guardrails.retain(|r| r.id != *rule_id);
                 }
                 MetaPolicyOp::SetBranchQuota { branch, policy } => {
-                    if let Some(b) = summary.branches.get_mut(&branch) { b.quota = policy; }
-                }
-                MetaPolicyOp::ResetBranch { name, base_snap_name } => {
-                    if !summary.empty_overlay_branches.contains(&name)
-                        || !summary.full_snapshots.contains(&base_snap_name)
-                    {
-                        return false;
-                    }
-                    if let Some(b) = summary.branches.get_mut(&name) { b.updated_at_ms = updated_at_ms; }
-                }
-                MetaPolicyOp::ForkBranchBatch { effective_source, branches } => {
-                    if !summary.full_snapshots.contains(&effective_source) {
-                        return false;
-                    }
-                    for (meta, _, ev) in branches {
-                        summary.empty_overlay_branches.insert(meta.name.clone());
-                        summary.branches.insert(meta.name.clone(), meta);
-                        if let Some(ev) = ev { summary.audit_log.push(ev); }
-                    }
+                    if let Some(b) = summary.branches.get_mut(branch) { b.quota = policy.clone(); }
                 }
                 MetaPolicyOp::SetBranchLease { branch, lease } => {
-                    if let Some(b) = summary.branches.get_mut(&branch) { b.lease = lease; }
+                    if let Some(b) = summary.branches.get_mut(branch) { b.lease = lease.clone(); }
+                }
+                MetaPolicyOp::ResetBranch { name, .. } | MetaPolicyOp::CloneFile { branch: name, .. } => {
+                    if let Some(b) = summary.branches.get_mut(name) { b.updated_at_ms = *updated_at_ms; }
+                }
+                MetaPolicyOp::ForkBranchBatch { branches, .. } => {
+                    for (meta, _, ev) in branches {
+                        summary.branches.insert(meta.name.clone(), meta.clone());
+                        push_sum_audit(&mut summary.audit_log, ev.clone());
+                    }
                 }
                 MetaPolicyOp::DeleteSnapshot { name, .. } => {
-                    if !summary.empty_overlay_snapshots.remove(&name) {
-                        return false;
-                    }
-                    summary.snapshots.remove(&name);
-                    summary.checkpoints.retain(|c| c.snapshot_name != name);
+                    summary.snapshots.remove(name);
+                    summary.checkpoints.retain(|c| c.snapshot_name != *name);
                 }
-                MetaPolicyOp::RollbackBranch { .. } | MetaPolicyOp::CloneFile { .. } | MetaPolicyOp::PromoteBranch(_) | MetaPolicyOp::MergeBranch(_) => return false,
+                MetaPolicyOp::RollbackBranch {
+                    branch, target_snapshot, safety_snap_name, safety_snap_meta,
+                    safety_audit, rollback_audit, restore_audit,
+                } => {
+                    summary.snapshots.insert(safety_snap_name.clone(), safety_snap_meta.clone());
+                    let target_seq = summary.snapshots.get(target_snapshot).map(|s| s.snapshot_seq);
+                    if let Some(b) = summary.branches.get_mut(branch) {
+                        b.updated_at_ms = *updated_at_ms;
+                        if branch != "main" {
+                            if let Some(seq) = target_seq { b.base_snapshot_seq = seq; }
+                        }
+                    }
+                    summary.audit_log.push(safety_audit.clone());
+                    summary.audit_log.push(rollback_audit.clone());
+                    push_sum_audit(&mut summary.audit_log, restore_audit.clone());
+                }
+                MetaPolicyOp::PromoteBranch(op) => {
+                    summary.snapshots.insert(op.safety_snap_name.clone(), op.safety_snap_meta.clone());
+                    if let Some(b) = summary.branches.get_mut(&op.target_branch) {
+                        b.updated_at_ms = *updated_at_ms;
+                    }
+                    summary.audit_log.push(op.safety_audit.clone());
+                    summary.audit_log.push(op.promote_audit.clone());
+                }
+                MetaPolicyOp::MergeBranch(op) => {
+                    summary.snapshots.insert(op.safety_snap_name.clone(), op.safety_snap_meta.clone());
+                    if let Some(b) = summary.branches.get_mut(&op.target_branch) {
+                        b.updated_at_ms = *updated_at_ms;
+                    }
+                    summary.audit_log.push(op.safety_audit.clone());
+                    summary.audit_log.push(op.merge_audit.clone());
+                }
             }
-            if let Some(ev) = audit { summary.audit_log.push(ev); }
-            true
+            push_sum_audit(&mut summary.audit_log, audit.clone());
         }
-        WalMutation::CreateCheckpoint { meta, snap_meta, source_branch, snap_audit, ckpt_audit } => {
-            if summary.full_branches.contains(&source_branch) {
-                summary.full_snapshots.insert(snap_meta.name.clone());
-            } else if summary.empty_overlay_branches.contains(&source_branch) {
-                summary.empty_overlay_snapshots.insert(snap_meta.name.clone());
-            }
-            summary.snapshots.insert(snap_meta.name.clone(), snap_meta);
-            summary.checkpoints.push(meta);
-            if let Some(ev) = snap_audit { summary.audit_log.push(ev); }
-            if let Some(ev) = ckpt_audit { summary.audit_log.push(ev); }
-            true
-        }
-        WalMutation::SetNodeMeta { branch, updated_at_ms, audit, .. } => {
-            if let Some(bm) = summary.branches.get_mut(&branch) { bm.updated_at_ms = updated_at_ms; }
-            if let Some(ev) = audit { summary.audit_log.push(ev); }
-            true
-        }
-        WalMutation::Hardlink { branch, updated_at_ms, audit, storage_delta, .. } => {
-            summary.empty_overlay_branches.remove(&branch);
-            if let Some(bm) = summary.branches.get_mut(&branch) { bm.updated_at_ms = updated_at_ms; }
-            if let Some(d) = storage_delta {
-                if !d.removed_extents.is_empty() || !d.upserted_extents.is_empty() { return false; }
-                summary.dedup_hits = d.dedup_hits;
-                summary.dedup_saved_bytes = d.dedup_saved_bytes;
-                if let Some(slots) = d.free_slots { summary.free_slots_count = slots.len(); }
-            }
-            if let Some(ev) = audit { summary.audit_log.push(ev); }
-            true
-        }
-        WalMutation::RenamePath { branch, updated_at_ms, audit, storage_delta, .. } => {
-            if let Some(d) = storage_delta {
-                if !d.removed_extents.is_empty() || !d.upserted_extents.is_empty() { return false; }
-                summary.dedup_hits = d.dedup_hits;
-                summary.dedup_saved_bytes = d.dedup_saved_bytes;
-                if let Some(slots) = d.free_slots { summary.free_slots_count = slots.len(); }
-            }
-            if let Some(bm) = summary.branches.get_mut(&branch) { bm.updated_at_ms = updated_at_ms; }
-            if let Some(ev) = audit { summary.audit_log.push(ev); }
-            true
-        }
-        WalMutation::ApplyNode { branch, updated_at_ms, audit, storage_delta: None, .. } => {
-            summary.empty_overlay_branches.remove(&branch);
-            if let Some(bm) = summary.branches.get_mut(&branch) { bm.updated_at_ms = updated_at_ms; }
-            if let Some(ev) = audit { summary.audit_log.push(ev); }
-            true
-        }
-        _ => false,
     }
 }
 
-pub fn open_volume_summary_readonly(path: &Path) -> RafsResult<VolumeSummary> {
+pub fn open_volume_summary_meta_readonly(path: &Path) -> RafsResult<VolumeSummary> {
     let (file, sb, report, has_clean_empty_wal) = probe_storage_readonly_header(path)?;
-    if has_clean_empty_wal {
-        if let Some(summary) = read_rbin3_summary_from_file(&file, &sb, report)? {
-            return Ok(summary);
-        }
-    } else if !sb.wal_fenced && sb.checkpoint_len >= 53 {
+    if !sb.wal_fenced && sb.checkpoint_len >= 53 {
         if let Some(mut summary) = read_rbin3_summary_from_file(&file, &sb, report)? {
+            if has_clean_empty_wal {
+                return Ok(summary);
+            }
             let scan = scan_wal_records(&file, &sb)?;
             if !scan.bad_tail_detected {
                 let mut ok = true;
                 let mut last_seq = sb.commit_seq;
                 let n_frames = scan.records.len();
                 for rec in scan.records {
-                    let mutation = match decode_wal_mutation(&rec.payload) {
-                        Ok(m) => m,
-                        Err(_) => { ok = false; break; }
-                    };
-                    if !try_overlay_wal_on_summary(&mut summary, mutation) {
+                    let Ok(mutation) = decode_wal_mutation(&rec.payload) else {
                         ok = false;
                         break;
-                    }
+                    };
+                    apply_wal_meta_to_summary(&mut summary, &mutation);
                     last_seq = rec.commit_seq;
                 }
                 if ok {
@@ -328,6 +324,21 @@ pub fn open_volume_summary_readonly(path: &Path) -> RafsResult<VolumeSummary> {
                 }
             }
         }
+    }
+    let (store, state, full_report) = open_volume_image_readonly(path)?;
+    Ok(volume_summary_from_full(&store, &state, full_report))
+}
+
+pub fn open_volume_summary_readonly(path: &Path) -> RafsResult<VolumeSummary> {
+    let (file, sb, report, has_clean_empty_wal) = probe_storage_readonly_header(path)?;
+    if has_clean_empty_wal {
+        if let Some(summary) = read_rbin3_summary_from_file(&file, &sb, report)? {
+            return Ok(summary);
+        }
+    } else if let Some(summary) =
+        crate::fast_summary_dirty::try_open_volume_summary_exact_dirty(&file, &sb, report)?
+    {
+        return Ok(summary);
     }
     let (store, state, full_report) = open_volume_image_readonly(path)?;
     Ok(volume_summary_from_full(&store, &state, full_report))

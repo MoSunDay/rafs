@@ -21,6 +21,8 @@ const TAG_REFLINK_RANGE: u8 = 7;
 const TAG_TRUNCATE_FILE: u8 = 8;
 const TAG_META_POLICY: u8 = 9;
 const TAG_PUNCH_HOLE: u8 = 10;
+const TAG_IMPORT_DELTA3: u8 = 11;
+const TAG_IMPORT_DIR_BATCH: u8 = 12;
 
 const AUDIT_OPS: [AuditOp; 28] = [
     AuditOp::Write, AuditOp::Create, AuditOp::Truncate, AuditOp::Mkdir, AuditOp::Unlink,
@@ -485,6 +487,33 @@ pub fn encode_wal_mutation(mutation: &WalMutation) -> RafsResult<Vec<u8>> {
             push_audit_opt(&mut out, audit);
             Ok(out)
         }
+        WalMutation::ImportDelta3(op) => {
+            let meta_bytes = serde_json::to_vec(&(
+                &op.import_name, op.as_branch, &op.base_snap_name, &op.base_root_hash,
+                &op.sha_bindings, &op.own_extents, &op.branch_meta, &op.snapshot_meta,
+                op.cached_inode_count, op.updated_at_ms, op.content_seq,
+            ))?;
+            let mut out = Vec::with_capacity(64 + meta_bytes.len() + op.tree_delta_bytes.len());
+            out.extend_from_slice(RWAL2_MAGIC);
+            out.push(TAG_IMPORT_DELTA3);
+            push_bytes(&mut out, &meta_bytes);
+            push_bytes(&mut out, &op.tree_delta_bytes);
+            push_audit_opt(&mut out, &op.audit);
+            push_storage_delta_opt(&mut out, &op.storage_delta)?;
+            Ok(out)
+        }
+        WalMutation::ImportDirBatch(op) => {
+            let body = serde_json::to_vec(&(
+                &op.branch, &op.dirs, &op.files, &op.symlinks, op.next_inode_id, op.updated_at_ms, op.content_seq,
+            ))?;
+            let mut out = Vec::with_capacity(64 + body.len());
+            out.extend_from_slice(RWAL2_MAGIC);
+            out.push(TAG_IMPORT_DIR_BATCH);
+            push_bytes(&mut out, &body);
+            push_storage_delta_opt(&mut out, &op.storage_delta)?;
+            push_own_delta(&mut out, &op.own_extents_delta);
+            Ok(out)
+        }
         _ => Ok(serde_json::to_vec(mutation)?),
     }
 }
@@ -644,6 +673,32 @@ pub fn decode_wal_mutation(bytes: &[u8]) -> RafsResult<WalMutation> {
             let content_seq = read_u64(bytes, &mut pos)?;
             let audit = read_audit_opt(bytes, &mut pos)?;
             WalMutation::MetaPolicy { op, updated_at_ms, content_seq, audit }
+        }
+        TAG_IMPORT_DELTA3 => {
+            let meta_bytes = read_bytes(bytes, &mut pos)?;
+            let (
+                import_name, as_branch, base_snap_name, base_root_hash, sha_bindings, own_extents,
+                branch_meta, snapshot_meta, cached_inode_count, updated_at_ms, content_seq,
+            ) = serde_json::from_slice(meta_bytes)?;
+            let tree_delta_bytes = read_bytes(bytes, &mut pos)?.to_vec();
+            let audit = read_audit_opt(bytes, &mut pos)?;
+            let storage_delta = read_storage_delta_opt(bytes, &mut pos)?;
+            WalMutation::ImportDelta3(Box::new(crate::wal_replay_r12::ImportDelta3WalOp {
+                import_name, as_branch, base_snap_name, base_root_hash, tree_delta_bytes,
+                sha_bindings, own_extents, branch_meta, snapshot_meta, cached_inode_count,
+                updated_at_ms, content_seq, audit, storage_delta,
+            }))
+        }
+        TAG_IMPORT_DIR_BATCH => {
+            let body = read_bytes(bytes, &mut pos)?;
+            let (branch, dirs, files, symlinks, next_inode_id, updated_at_ms, content_seq) =
+                serde_json::from_slice(body)?;
+            let storage_delta = read_storage_delta_opt(bytes, &mut pos)?;
+            let own_extents_delta = read_own_delta(bytes, &mut pos)?;
+            WalMutation::ImportDirBatch(Box::new(crate::wal_replay_r12::ImportDirBatchWalOp {
+                branch, dirs, files, symlinks, next_inode_id, updated_at_ms, content_seq,
+                storage_delta, own_extents_delta,
+            }))
         }
         other => return Err(RafsError::Corruption(format!("unknown rwal2 tag {other}"))),
     };

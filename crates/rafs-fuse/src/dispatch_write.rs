@@ -2,13 +2,13 @@ use crate::abi::{
     FuseAttrOut, FuseCopyFileRangeIn, FuseCreateIn, FuseEntryOut, FuseFallocateIn, FuseLinkIn, FuseMkdirIn,
     FuseMknodIn, FuseOpenOut, FuseRename2In, FuseRenameIn, FuseSetattrIn, FuseSetxattrIn,
     FuseWriteIn, FuseWriteOut, FATTR_FH, FATTR_GID, FATTR_MODE, FATTR_MTIME, FATTR_MTIME_NOW,
-    FATTR_SIZE, FATTR_UID, FOPEN_KEEP_CACHE, RENAME_EXCHANGE, RENAME_NOREPLACE,
+    FATTR_SIZE, FATTR_UID, FOPEN_KEEP_CACHE, FOPEN_NOFLUSH, RENAME_EXCHANGE, RENAME_NOREPLACE,
 };
 use crate::abi_util::*;
 use crate::dispatch_read::{attr_for_target, entry_out_ttl, FuseReply};
 use crate::inode_map::{
     alloc_fh, child_path, commit_detach_file, commit_detach_path, detached_fh_len,
-    get_fh_target_and_flags, get_target, has_open_fh_for_path, intern_ref_target, intern_target,
+    get_detached_node_attr, get_fh_target_and_flags, get_target, has_open_fh_for_path, intern_ref_target, intern_target,
     is_detached_fh, punch_hole_detached_fh, read_detached_fh, rebind_renamed_file,
     rebind_renamed_target, rebind_unlinked_hardlink, remove_detached_node_xattr,
     set_detached_node_xattr, setattr_detached_fh, setattr_detached_node, swap_renamed_files,
@@ -23,6 +23,17 @@ use rafs_engine::{
     vol_symlink, vol_truncate, vol_unlink, vol_write_file, FileKind, VolumeHandle,
 };
 use std::mem::size_of;
+
+fn check_not_degraded_ro(vol: &VolumeHandle) -> Result<(), i32> {
+    let g = vol.read();
+    if g.store.superblock.degraded_ro
+        || matches!(g.state.health, rafs_core::HealthState::DegradedReadOnly { .. })
+    {
+        Err(libc::EROFS)
+    } else {
+        Ok(())
+    }
+}
 
 fn require_writable_ref(target: &NodeTarget) -> Result<(String, String), i32> {
     match target {
@@ -84,6 +95,10 @@ pub fn handle_create(vol: &VolumeHandle, table: &InodeTable, parent_id: u64, uid
             }
         }
         Err(RafsError::AlreadyExists(_)) if !is_excl => {
+            let st0 = vol_stat(vol, &branch, &cp).map_err(|e| error_to_errno(&e))?;
+            if st0.kind == FileKind::Dir {
+                return Err(libc::EISDIR);
+            }
             if wants_write {
                 if is_trunc {
                     vol_truncate(vol, &branch, &cp, 0, None).map_err(|e| error_to_errno(&e))?;
@@ -116,9 +131,16 @@ pub fn handle_create(vol: &VolumeHandle, table: &InodeTable, parent_id: u64, uid
         attr_valid_nsec: 0,
         attr,
     };
+    let open_flags = if is_trunc {
+        0
+    } else if !wants_write {
+        FOPEN_KEEP_CACHE | FOPEN_NOFLUSH
+    } else {
+        FOPEN_KEEP_CACHE
+    };
     let open_out = FuseOpenOut {
         fh,
-        open_flags: FOPEN_KEEP_CACHE,
+        open_flags,
         padding: 0,
     };
     let mut out = struct_to_bytes(&entry);
@@ -165,11 +187,14 @@ pub fn handle_write(vol: &VolumeHandle, table: &InodeTable, nodeid: u64, body: &
     let is_append = !wb
         && (((fh_flags as i32) & libc::O_APPEND) != 0 || ((req.flags as i32) & libc::O_APPEND) != 0);
 
-    if let Some(written) = write_detached_fh(table, req.fh, req.offset, payload, is_append) {
-        return Ok(struct_to_bytes(&FuseWriteOut {
-            size: written as u32,
-            padding: 0,
-        }));
+    if is_detached_fh(table, req.fh) {
+        check_not_degraded_ro(vol)?;
+        if let Some(written) = write_detached_fh(table, req.fh, req.offset, payload, is_append) {
+            return Ok(struct_to_bytes(&FuseWriteOut {
+                size: written as u32,
+                padding: 0,
+            }));
+        }
     }
 
     let target = fh_info
@@ -206,6 +231,14 @@ pub fn handle_setattr(vol: &VolumeHandle, table: &InodeTable, nodeid: u64, body:
     } else {
         None
     };
+    let is_det = if (req.valid & FATTR_FH) != 0 {
+        is_detached_fh(table, req.fh)
+    } else {
+        get_target(table, nodeid).is_none() && get_detached_node_attr(table, nodeid).is_some()
+    };
+    if is_det {
+        check_not_degraded_ro(vol)?;
+    }
     let detached_attr = if (req.valid & FATTR_FH) != 0 {
         setattr_detached_fh(table, req.fh, new_size, mode, uid, gid, mtime_ms)
     } else if get_target(table, nodeid).is_none() {
@@ -441,6 +474,10 @@ pub fn handle_setxattr(vol: &VolumeHandle, table: &InodeTable, nodeid: u64, body
     }
     let val = val_bytes[..req.size as usize].to_vec();
     let Some(target) = get_target(table, nodeid) else {
+        if get_detached_node_attr(table, nodeid).is_none() {
+            return Err(libc::ENOENT);
+        }
+        check_not_degraded_ro(vol)?;
         set_detached_node_xattr(table, nodeid, key, val, create_only, replace_only).ok_or(libc::ENOENT)??;
         return Ok(Vec::new());
     };
@@ -456,6 +493,10 @@ pub fn handle_setxattr(vol: &VolumeHandle, table: &InodeTable, nodeid: u64, body
 pub fn handle_removexattr(vol: &VolumeHandle, table: &InodeTable, nodeid: u64, body: &[u8]) -> FuseReply {
     let (key, _) = parse_cstr(body).ok_or(libc::EINVAL)?;
     let Some(target) = get_target(table, nodeid) else {
+        if get_detached_node_attr(table, nodeid).is_none() {
+            return Err(libc::ENOENT);
+        }
+        check_not_degraded_ro(vol)?;
         remove_detached_node_xattr(table, nodeid, key).ok_or(libc::ENOENT)??;
         return Ok(Vec::new());
     };
@@ -484,6 +525,9 @@ pub fn handle_copy_file_range(
     let src_detached = is_detached_fh(table, req.fh_in);
     let dst_detached = is_detached_fh(table, req.fh_out);
     if src_detached || dst_detached {
+        if dst_detached {
+            check_not_degraded_ro(vol)?;
+        }
         let bytes = if src_detached {
             read_detached_fh(table, req.fh_in, req.off_in, req_len as usize).ok_or(libc::ENOENT)?
         } else {
@@ -551,7 +595,7 @@ pub fn handle_copy_file_range(
 
 pub fn handle_fallocate(vol: &VolumeHandle, table: &InodeTable, nodeid: u64, body: &[u8]) -> FuseReply {
     let req: FuseFallocateIn = read_struct(body).ok_or(libc::EINVAL)?;
-    if req.length == 0 {
+    if (req.offset as i64) < 0 || (req.length as i64) <= 0 {
         return Err(libc::EINVAL);
     }
     let keep_size = libc::FALLOC_FL_KEEP_SIZE as u32;
@@ -563,6 +607,7 @@ pub fn handle_fallocate(vol: &VolumeHandle, table: &InodeTable, nodeid: u64, bod
     }
     let end = req.offset.checked_add(req.length).ok_or(libc::EFBIG)?;
     if is_detached_fh(table, req.fh) {
+        check_not_degraded_ro(vol)?;
         if req.mode == punch_hole || req.mode == zero_range || req.mode == zero_keep {
             let _ = punch_hole_detached_fh(table, req.fh, req.offset, req.length);
         }

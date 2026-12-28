@@ -1,6 +1,6 @@
-use crate::inode_map::{fh_shard, DetachedAttr, DetachedState, InodeTable, NodeTarget};
+use crate::inode_map::{fh_shard, DetachedAttr, DetachedState, InodeTable, NodeTarget, OpenFileEntry};
 use parking_lot::RwLock;
-use rafs_core::BLOCK_SIZE;
+use rafs_core::{now_ms, BLOCK_SIZE};
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -188,6 +188,7 @@ pub fn write_detached_fh(
     if end > st.size {
         st.size = end;
     }
+    st.mtime_ms = now_ms();
     Some(payload.len())
 }
 
@@ -228,6 +229,7 @@ pub fn punch_hole_detached_fh(table: &InodeTable, fh: u64, offset: u64, length: 
             }
         }
     }
+    st.mtime_ms = now_ms();
     true
 }
 
@@ -337,4 +339,44 @@ pub fn remove_detached_node_xattr(table: &InodeTable, nodeid: u64, key: &str) ->
     let st_arc = find_detached_node_arc(table, nodeid)?;
     let mut st = st_arc.write();
     if st.xattrs.remove(key).is_some() { Some(Ok(())) } else { Some(Err(libc::ENODATA)) }
+}
+
+pub fn alloc_detached_reopen_fh(
+    table: &InodeTable,
+    nodeid: u64,
+    flags: u32,
+    is_trunc: bool,
+) -> Option<u64> {
+    let mut found: Option<(NodeTarget, Arc<RwLock<DetachedState>>)> = None;
+    for shard in &table.open_fhs {
+        if let Some(hit) = shard
+            .read()
+            .values()
+            .find(|e| e.nodeid == nodeid && e.detached_data.is_some())
+            .and_then(|e| e.detached_data.as_ref().map(|d| (e.target.clone(), Arc::clone(d))))
+        {
+            found = Some(hit);
+            break;
+        }
+    }
+    let (target, st_arc) = found?;
+    if is_trunc {
+        let mut st = st_arc.write();
+        st.blocks.clear();
+        st.size = 0;
+        st.mtime_ms = now_ms();
+    }
+    let fh = table.next_fh.fetch_add(1, Ordering::SeqCst);
+    table.open_fhs[fh_shard(fh)].write().insert(
+        fh,
+        OpenFileEntry {
+            nodeid,
+            target,
+            flags,
+            detached_data: Some(st_arc),
+            dir_cache: None,
+        },
+    );
+    table.open_fh_count.fetch_add(1, Ordering::SeqCst);
+    Some(fh)
 }

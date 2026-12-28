@@ -344,17 +344,22 @@ fn r11_40_2_active_wal_control_plane_fast_paths_stay_enabled_and_fsck_clean() {
     assert!(try_fast_set_snapshot_pin(&img, "base", true).unwrap().is_some());
     assert!(try_fast_delete_branch(&img, "ag1", false).unwrap().is_some());
 
-    // Mutated branch ag2 has root_hash=None -> fork from ag2 & delete ag2 safely return None (fallback)!
-    assert!(try_fast_fork_branch(&img, "ag2", "ag2_child", BranchForkOpts::default()).unwrap().is_none());
-    assert!(try_fast_delete_branch(&img, "ag2", false).unwrap().is_none());
+    // Round-12: dirty WAL branch ag2 now supports fast WAL fork AND fast WAL delete!
+    assert!(try_fast_fork_branch(&img, "ag2", "ag2_child", BranchForkOpts::default()).unwrap().is_some());
 
-    // Full reopen + fsck MUST preserve active WAL write AND all 7 control-plane mutations!
+    // Full reopen + fsck MUST preserve active WAL write AND all control-plane mutations!
     assert!(run_fsck_image(&img).unwrap().ok);
     let (_, st, _) = open_volume_image(&img).unwrap();
     assert!(!st.branches.contains_key("ag1"));
-    assert!(st.branches.contains_key("ag3") && st.branches.contains_key("ag4"));
+    assert!(st.branches.contains_key("ag3") && st.branches.contains_key("ag4") && st.branches.contains_key("ag2_child"));
     assert_eq!(st.branches["ag2"].meta.lease.as_ref().unwrap().ttl_secs, 240);
     assert_eq!(st.branches["ag2"].meta.quota.max_inodes, Some(500));
     assert!(st.snapshots["base"].meta.pinned);
     assert_eq!(read_file_fast(&img, "ag2", "/dirty.txt").unwrap(), b"active-wal-payload");
+    assert_eq!(read_file_fast(&img, "ag2_child", "/dirty.txt").unwrap(), b"active-wal-payload");
+
+    // Fast WAL delete of dirty overlay ag2 succeeds while ag2_child keeps /dirty.txt intact!
+    assert!(try_fast_delete_branch(&img, "ag2", false).unwrap().is_some());
+    assert!(run_fsck_image(&img).unwrap().ok);
+    assert_eq!(read_file_fast(&img, "ag2_child", "/dirty.txt").unwrap(), b"active-wal-payload");
 }

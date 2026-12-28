@@ -232,6 +232,7 @@ pub enum WalMutation {
         content_seq: CommitSeq,
         audit: Option<AuditEvent>,
     },
+    ImportDelta3(Box<crate::wal_replay_r12::ImportDelta3WalOp>), ImportDirBatch(Box<crate::wal_replay_r12::ImportDirBatchWalOp>),
 }
 
 pub fn initial_volume_state(dedup_enabled: bool) -> VolumeState {
@@ -376,36 +377,29 @@ fn open_volume_image_with_mode(
     };
 
     let mut removed_by_later_wal: ahash::AHashSet<ExtentId> = ahash::AHashSet::new();
-    for (_, mutation) in &parsed_mutations {
-        let sd = match mutation {
+    fn get_sd(m: &WalMutation) -> Option<&StorageDelta> {
+        match m {
             WalMutation::ApplyNode { storage_delta, .. }
             | WalMutation::WriteFileBlocks { storage_delta, .. }
             | WalMutation::RenamePath { storage_delta, .. }
             | WalMutation::Hardlink { storage_delta, .. } => storage_delta.as_ref(),
             WalMutation::TruncateFile { tail_delta, .. } => tail_delta.as_ref(),
             WalMutation::PunchHole { edge_delta, .. } => edge_delta.as_ref(),
+            WalMutation::ImportDelta3(op) => op.storage_delta.as_ref(),
+            WalMutation::ImportDirBatch(op) => op.storage_delta.as_ref(),
             _ => None,
-        };
-        if let Some(d) = sd {
-            for &eid in &d.removed_extents {
-                removed_by_later_wal.insert(eid);
-            }
+        }
+    }
+    for (_, mutation) in &parsed_mutations {
+        if let Some(d) = get_sd(mutation) {
+            removed_by_later_wal.extend(d.removed_extents.iter().copied());
         }
     }
 
     // Parallel CRC32C verification of all live WAL-upserted extents; preserve earliest bad frame cutoff!
     let mut to_verify: Vec<(usize, &rafs_storage::ExtentRecord)> = Vec::new();
     for (idx, (_, mutation)) in parsed_mutations.iter().enumerate() {
-        let sd = match mutation {
-            WalMutation::ApplyNode { storage_delta, .. }
-            | WalMutation::WriteFileBlocks { storage_delta, .. }
-            | WalMutation::RenamePath { storage_delta, .. }
-            | WalMutation::Hardlink { storage_delta, .. } => storage_delta.as_ref(),
-            WalMutation::TruncateFile { tail_delta, .. } => tail_delta.as_ref(),
-            WalMutation::PunchHole { edge_delta, .. } => edge_delta.as_ref(),
-            _ => None,
-        };
-        if let Some(d) = sd {
+        if let Some(d) = get_sd(mutation) {
             for ext in &d.upserted_extents {
                 if !removed_by_later_wal.contains(&ext.id) {
                     to_verify.push((idx, ext));
@@ -413,6 +407,7 @@ fn open_volume_image_with_mode(
             }
         }
     }
+    let to_verify = crate::wal_replay_r8::filter_wal_extents_to_verify(to_verify);
     let first_bad_idx: Option<usize> = if to_verify.len() >= 16 {
         to_verify
             .par_iter()
@@ -712,6 +707,8 @@ fn replay_wal_mutation(store: &mut StorageState, state: &mut VolumeState, mutati
         WalMutation::MetaPolicy { op, updated_at_ms, content_seq, audit } => {
             crate::wal_replay_r8::replay_meta_policy(store, state, op, updated_at_ms, content_seq, audit)?;
         }
+        WalMutation::ImportDelta3(op) => crate::wal_replay_r12::replay_import_delta3(store, state, *op)?,
+        WalMutation::ImportDirBatch(op) => crate::wal_replay_r12::replay_import_dir_batch(store, state, *op)?,
     }
     Ok(())
 }

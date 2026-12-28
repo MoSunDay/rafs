@@ -6,9 +6,9 @@ use crate::state::{MetaPolicyOp, WalMutation};
 use crate::wal_codec::{decode_wal_mutation, encode_wal_mutation};
 use rafs_core::{
     now_ms, validate_ref_name, AuditEvent, AuditOp, BranchLease, BranchMeta, CheckpointMeta,
-    CommitSeq, HealthState, RafsResult, SnapshotMeta, Superblock, WAL_HEADER_SIZE,
+    compute_crc32c, encode_wal_header, CommitSeq, HealthState, RafsResult, SnapshotMeta, Superblock, WalFrameHeader, WAL_HEADER_SIZE,
 };
-use rafs_storage::{append_wal_record_raw, open_storage_rw_header, scan_wal_records};
+use rafs_storage::{append_wal_record_raw, open_storage_rw_header, scan_wal_records, sync_container, write_all_at, WAL_COMMIT_TRAILER, WAL_FLAG_COMMIT};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::Path;
@@ -132,7 +132,11 @@ pub(crate) fn load_fast_wal_ctx(path: &Path) -> RafsResult<Option<FastWalCtx>> {
                 }
             }
             WalMutation::DeleteBranch { name, audit } => {
-                tail.branches.remove(&name);
+                if let Some(old) = tail.branches.remove(&name) {
+                    if !(old.overlay_base_snap.is_some() && old.own_extents_empty) {
+                        tail.live_extents = None;
+                    }
+                }
                 if let Some(ev) = audit {
                     tail.next_audit_seq = tail.next_audit_seq.max(ev.seq + 1);
                 }
@@ -156,6 +160,9 @@ pub(crate) fn load_fast_wal_ctx(path: &Path) -> RafsResult<Option<FastWalCtx>> {
                         let rh = tail.snapshots.get(&base_snap_name).map(|(m, _)| m.root_hash.clone());
                         let (ov_base, ov_empty) = resolve_inherited_overlay(&tail, &base_snap_name);
                         if let Some(b) = tail.branches.get_mut(&name) {
+                            if !(b.overlay_base_snap.is_some() && b.own_extents_empty) {
+                                tail.live_extents = None;
+                            }
                             b.meta.updated_at_ms = updated_at_ms;
                             if let Some(rh) = rh {
                                 b.root_hash = Some(rh);
@@ -198,7 +205,9 @@ pub(crate) fn load_fast_wal_ctx(path: &Path) -> RafsResult<Option<FastWalCtx>> {
                                 tail.empty_overlay_snaps.remove(sname);
                             }
                         }
-                        tail.empty_overlay_snaps.remove(&name);
+                        if !tail.empty_overlay_snaps.remove(&name) {
+                            tail.live_extents = None;
+                        }
                         tail.snapshots.remove(&name);
                         tail.checkpoints.retain(|c| c.snapshot_name != name);
                     }
@@ -239,11 +248,13 @@ pub(crate) fn load_fast_wal_ctx(path: &Path) -> RafsResult<Option<FastWalCtx>> {
                                 }
                             }
                         }
+                        tail.live_extents = None;
                         for ev in [Some(safety_audit), Some(rollback_audit), restore_audit].into_iter().flatten() {
                             tail.next_audit_seq = tail.next_audit_seq.max(ev.seq + 1);
                         }
                     }
                     MetaPolicyOp::CloneFile { branch, .. } => {
+                        tail.live_extents = None;
                         if let Some(b) = tail.branches.get_mut(&branch) {
                             b.root_hash = None;
                             b.own_extents_empty = false;
@@ -305,7 +316,11 @@ pub(crate) fn load_fast_wal_ctx(path: &Path) -> RafsResult<Option<FastWalCtx>> {
             | WalMutation::Hardlink { branch, updated_at_ms, content_seq, audit, storage_delta, .. } => {
                 let sd_changed = storage_delta
                     .as_ref()
-                    .map(|d| !d.upserted_extents.is_empty() || !d.removed_extents.is_empty())
+                    .map(|d| {
+                        !d.upserted_extents.is_empty()
+                            || !d.removed_extents.is_empty()
+                            || !d.refcount_deltas.is_empty()
+                    })
                     .unwrap_or(false);
                 project_branch_data_mutation(&mut tail, &branch, updated_at_ms, content_seq, audit, true, sd_changed);
             }
@@ -315,11 +330,34 @@ pub(crate) fn load_fast_wal_ctx(path: &Path) -> RafsResult<Option<FastWalCtx>> {
             WalMutation::ReflinkRange { dst_branch, updated_at_ms, content_seq, audit, .. } => {
                 project_branch_data_mutation(&mut tail, &dst_branch, updated_at_ms, content_seq, audit, true, true);
             }
-            WalMutation::TruncateFile { branch, updated_at_ms, content_seq, audit, tail_delta, .. } => {
-                project_branch_data_mutation(&mut tail, &branch, updated_at_ms, content_seq, audit, true, tail_delta.is_some());
+            WalMutation::TruncateFile { branch, updated_at_ms, content_seq, audit, .. } => {
+                project_branch_data_mutation(&mut tail, &branch, updated_at_ms, content_seq, audit, true, true);
             }
-            WalMutation::PunchHole { branch, updated_at_ms, content_seq, audit, edge_delta, .. } => {
-                project_branch_data_mutation(&mut tail, &branch, updated_at_ms, content_seq, audit, true, edge_delta.is_some());
+            WalMutation::PunchHole { branch, updated_at_ms, content_seq, audit, .. } => {
+                project_branch_data_mutation(&mut tail, &branch, updated_at_ms, content_seq, audit, true, true);
+            }
+            WalMutation::ImportDelta3(op) => {
+                let is_empty = op.own_extents.is_empty();
+                if op.as_branch {
+                    if let Some(bm) = op.branch_meta {
+                        let rh = Some(bm.base_tree_hash.clone());
+                        tail.branches.insert(op.import_name, FastBranchInfo {
+                            meta: bm, root_hash: rh, ancestor_snapshots: Vec::new(),
+                            overlay_base_snap: Some(op.base_snap_name), own_extents_empty: is_empty,
+                        });
+                    }
+                } else if let Some(sm) = op.snapshot_meta {
+                    tail.next_snapshot_seq = tail.next_snapshot_seq.max(sm.snapshot_seq + 1);
+                    if is_empty { tail.empty_overlay_snaps.insert(op.import_name.clone()); }
+                    tail.snapshots.insert(op.import_name, (sm, Some(op.base_snap_name)));
+                }
+                tail.content_seq = tail.content_seq.max(op.content_seq);
+                if let Some(ev) = op.audit { tail.next_audit_seq = tail.next_audit_seq.max(ev.seq + 1); }
+                if op.storage_delta.is_some() { tail.live_extents = None; }
+            }
+            WalMutation::ImportDirBatch(op) => {
+                let sd_changed = op.storage_delta.as_ref().map(|d| !d.upserted_extents.is_empty() || !d.removed_extents.is_empty() || !d.refcount_deltas.is_empty()).unwrap_or(false);
+                project_branch_data_mutation(&mut tail, &op.branch, op.updated_at_ms, op.content_seq, None, !op.own_extents_delta.is_empty() || sd_changed, sd_changed);
             }
         }
     }
@@ -353,21 +391,37 @@ pub(crate) fn commit_fast_wal_frames(ctx: &mut FastWalCtx, mutations: &[WalMutat
     if ctx.wal_cursor.saturating_add(total_bytes).saturating_add(4) > wal_end {
         return Ok(false);
     }
-    for p in &payloads {
+    if payloads.len() == 1 {
         let Some(next_cur) = append_wal_record_raw(
-            &ctx.file,
-            &ctx.sb,
-            ctx.wal_cursor,
-            ctx.next_tx_id,
-            ctx.next_commit_seq,
-            p,
+            &ctx.file, &ctx.sb, ctx.wal_cursor, ctx.next_tx_id, ctx.next_commit_seq, &payloads[0],
         )? else {
             return Ok(false);
         };
         ctx.wal_cursor = next_cur;
         ctx.next_tx_id = ctx.next_tx_id.saturating_add(1);
         ctx.next_commit_seq = ctx.next_commit_seq.saturating_add(1);
+        return Ok(true);
     }
+    let mut batch = Vec::with_capacity(total_bytes as usize + 4);
+    let mut tx = ctx.next_tx_id;
+    let mut seq = ctx.next_commit_seq;
+    for p in &payloads {
+        let hdr = WalFrameHeader {
+            wal_epoch: ctx.sb.wal_epoch, tx_id: tx, commit_seq: seq,
+            payload_len: p.len() as u32, payload_crc32c: compute_crc32c(p), flags: WAL_FLAG_COMMIT,
+        };
+        batch.extend_from_slice(&encode_wal_header(&hdr));
+        batch.extend_from_slice(p);
+        batch.extend_from_slice(&WAL_COMMIT_TRAILER.to_le_bytes());
+        tx = tx.saturating_add(1);
+        seq = seq.saturating_add(1);
+    }
+    batch.extend_from_slice(&[0u8; 4]);
+    write_all_at(&ctx.file, ctx.wal_cursor, &batch)?;
+    sync_container(&ctx.file)?;
+    ctx.wal_cursor = ctx.wal_cursor.saturating_add(total_bytes);
+    ctx.next_tx_id = tx;
+    ctx.next_commit_seq = seq;
     Ok(true)
 }
 
@@ -403,8 +457,15 @@ pub fn try_fast_create_snapshot(
     if ctx.tail.snapshots.contains_key(name) || ctx.tail.branches.contains_key(name) {
         return Ok(None);
     }
-    let Some(root_hash) = ctx.tail.branches.get(source_branch).and_then(|b| b.root_hash.as_ref()) else {
+    let Some(br_info) = ctx.tail.branches.get(source_branch) else {
         return Ok(None);
+    };
+    let root_hash = match br_info.root_hash.clone() {
+        Some(h) => h,
+        None => match crate::fast_wal_dirty::resolve_branch_root_hash_from_tree(&ctx.file, &ctx.sb, source_branch)? {
+            Some(h) => h,
+            None => return Ok(None),
+        },
     };
     let seq = ctx.tail.next_snapshot_seq;
     let ts = now_ms();
@@ -450,8 +511,15 @@ pub fn try_fast_create_checkpoint(
     let Some(ctx) = load_fast_wal_ctx(path)? else {
         return Ok(None);
     };
-    let Some(root_hash) = ctx.tail.branches.get(&req.branch).and_then(|b| b.root_hash.as_ref()) else {
+    let Some(br_info) = ctx.tail.branches.get(&req.branch) else {
         return Ok(None);
+    };
+    let root_hash = match br_info.root_hash.clone() {
+        Some(h) => h,
+        None => match crate::fast_wal_dirty::resolve_branch_root_hash_from_tree(&ctx.file, &ctx.sb, &req.branch)? {
+            Some(h) => h,
+            None => return Ok(None),
+        },
     };
     let seq = ctx.tail.next_snapshot_seq;
     let snap_name = format!("ckpt-{}-s{}-{}", req.branch, req.step, seq);
@@ -609,21 +677,25 @@ pub fn try_fast_fork_branch(
             a.push(sn.snapshot_seq);
             (Some(sn.source_branch.clone()), sn.snapshot_seq, a, source_ref.to_string(), sn.root_hash.clone())
         } else if let Some(br) = ctx.tail.branches.get(source_ref) {
-            let Some(ref br_hash) = br.root_hash else {
-                return Ok(None);
+            let br_hash = match br.root_hash.clone() {
+                Some(h) => h,
+                None => match crate::fast_wal_dirty::resolve_branch_root_hash_from_tree(&ctx.file, &ctx.sb, source_ref)? {
+                    Some(h) => h,
+                    None => return Ok(None),
+                },
             };
             let mut a = br.ancestor_snapshots.clone();
             let (seq, sname) = if let Some((sn, _)) = ctx
                 .tail
                 .snapshots
                 .values()
-                .filter(|(s, _)| s.source_branch == source_ref && &s.root_hash == br_hash)
+                .filter(|(s, _)| s.source_branch == source_ref && s.root_hash == br_hash)
                 .max_by_key(|(s, ov_base)| (ov_base.is_none(), s.snapshot_seq))
             {
                 (sn.snapshot_seq, sn.name.clone())
             } else {
                 let Some((seq, sname, snap_frame)) =
-                    plan_branch_auto_base_snap(&ctx, source_ref, br_hash, ts, &[new_name])
+                    plan_branch_auto_base_snap(&ctx, source_ref, &br_hash, ts, &[new_name])
                 else {
                     return Ok(None);
                 };

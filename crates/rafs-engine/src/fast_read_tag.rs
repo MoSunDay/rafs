@@ -233,6 +233,12 @@ fn try_read_file_fast(path: &Path, ref_name: &str, file_path: &str) -> RafsResul
                 WalMutation::PunchHole { edge_delta, .. } => {
                     record_wal_storage_delta(edge_delta, &mut wal_extents);
                 }
+                WalMutation::ImportDelta3(op) => {
+                    record_wal_storage_delta(&op.storage_delta, &mut wal_extents);
+                }
+                WalMutation::ImportDirBatch(op) => {
+                    record_wal_storage_delta(&op.storage_delta, &mut wal_extents);
+                }
                 _ => {}
             }
             if !try_replay_wal_tree_only(&mut state, mutation, Some((buf.as_slice(), &mut blk_slices)))? {
@@ -318,6 +324,9 @@ pub fn try_fast_set_tag(
     let wal_used = scan.valid_end_offset.saturating_sub(sb.wal_region_offset);
     if wal_used >= (sb.wal_region_size * 3) / 4 {
         return Ok(None);
+    }
+    if !state.branches.contains_key(branch) {
+        return Err(RafsError::NotFound(format!("branch '{branch}' not found")));
     }
     enforce_guardrails(&mut state, branch, GuardOp::Write, &norm, agent_id.clone())?;
     let full_key = format!("{TAG_XATTR_PREFIX}{tag_key}");

@@ -2,10 +2,10 @@ use crate::cli::{GuardCmd, LeaseCmd, QuotaCmd, TagCmd};
 use crate::cmd_core::emit_output;
 use rafs_core::{GuardRule, GuardScope, QuotaPolicy, RafsResult};
 use rafs_engine::{
-    add_guardrail, compute_branch_usage_fast, try_fast_add_guardrail, try_fast_reap_expired_branches, try_fast_remove_guardrail,
+    add_guardrail, compute_branch_usage_fast, try_fast_add_guardrail, try_fast_reap_expired_branches_v2, try_fast_remove_guardrail,
     get_tags_fast, try_fast_renew_branch_lease, try_fast_set_branch_lease,
-    try_fast_set_branch_quota, try_fast_set_tag, export_stream_fast, find_duplicate_files, import_stream,
-    open_volume_handle, open_volume_handle_readonly, open_volume_summary_readonly,
+    try_fast_set_branch_quota, try_fast_set_tag, export_stream_fast, find_duplicate_files, import_stream_fast,
+    open_volume_handle, open_volume_handle_readonly, open_volume_summary_meta_readonly,
     open_volume_trees_readonly, query_ref_files,
     reap_expired_branches, remove_guardrail, renew_branch_lease, run_fsck_image, run_salvage,
     run_scrub, set_branch_lease, set_branch_quota, vol_set_tag, QueryFilter,
@@ -61,7 +61,7 @@ pub fn run_lease(volume: &Path, action: LeaseCmd, as_json: bool) -> RafsResult<(
             emit_output(&l, as_json)
         }
         LeaseCmd::Reap => {
-            if let Some(r) = try_fast_reap_expired_branches(volume, None)? {
+            if let Some(r) = try_fast_reap_expired_branches_v2(volume, None)? {
                 return emit_output(&r, as_json);
             }
             let (vol, _) = open_volume_handle(volume)?;
@@ -95,7 +95,7 @@ pub fn run_guard(volume: &Path, action: GuardCmd, as_json: bool) -> RafsResult<(
             emit_output(&rule, as_json)
         }
         GuardCmd::List { branch } => {
-            let sum = open_volume_summary_readonly(volume)?;
+            let sum = open_volume_summary_meta_readonly(volume)?;
             let rules: Vec<GuardRule> = sum
                 .guardrails
                 .into_iter()
@@ -216,11 +216,6 @@ pub fn run_import_cmd(
     as_branch: bool,
     as_json: bool,
 ) -> RafsResult<()> {
-    let (vol, _) = open_volume_handle(volume)?;
-    let rep = {
-        let mut g = vol.write();
-        let VolumeInner { store, state, .. } = &mut *g;
-        import_stream(store, state, file, name, as_branch)?
-    };
+    let rep = import_stream_fast(volume, file, name, as_branch)?;
     emit_output(&rep, as_json)
 }

@@ -7,11 +7,11 @@ use crate::abi::{
 };
 use crate::abi_util::*;
 use crate::inode_map::{
-    intern_ref_target, intern_ref_targets_batch,
-    alloc_fh, child_path, get_detached_node_attr, get_detached_node_xattr, get_fh_dir_cache,
-    get_fh_target_and_flags, get_target, list_detached_node_xattr,
-    intern_target, intern_targets_batch, parent_dir_path, read_detached_fh, release_fh, set_fh_dir_cache, InodeTable, MountMode, NodeTarget, INO_BRANCHES_DIR,
-    INO_MAIN_ROOT, INO_META_DIR, INO_META_STATUS, INO_ROOT, INO_SNAPSHOTS_DIR,
+    alloc_detached_reopen_fh, alloc_fh, child_path, get_detached_node_attr, get_detached_node_xattr,
+    get_fh_dir_cache, get_fh_target_and_flags, get_target, intern_ref_target,
+    intern_ref_targets_batch, intern_target, intern_targets_batch, list_detached_node_xattr,
+    read_detached_fh, release_fh, resolve_parent_ino, set_fh_dir_cache, InodeTable, NodeTarget,
+    INO_BRANCHES_DIR, INO_MAIN_ROOT, INO_META_DIR, INO_META_STATUS, INO_ROOT, INO_SNAPSHOTS_DIR,
 };
 use rafs_core::error_to_errno;
 use rafs_engine::{
@@ -217,13 +217,31 @@ pub fn handle_lookup(vol: &VolumeHandle, table: &InodeTable, parent_id: u64, bod
 
 pub fn handle_open(vol: &VolumeHandle, table: &InodeTable, nodeid: u64, body: &[u8]) -> FuseReply {
     let _open_guard = table.open_gate.read();
-    let target = get_target(table, nodeid).ok_or(libc::ENOENT)?;
     let req_flags = read_struct::<crate::abi::FuseOpenIn>(body)
         .map(|o| o.flags)
         .unwrap_or(0);
     let acc = (req_flags as i32) & libc::O_ACCMODE;
     let is_trunc = (req_flags as i32 & libc::O_TRUNC) != 0;
     let wants_write = acc == libc::O_WRONLY || acc == libc::O_RDWR || is_trunc;
+    let Some(target) = get_target(table, nodeid) else {
+        if wants_write {
+            let g = vol.read();
+            if g.store.superblock.degraded_ro
+                || matches!(g.state.health, rafs_core::HealthState::DegradedReadOnly { .. })
+            {
+                return Err(libc::EROFS);
+            }
+        }
+        let fh = alloc_detached_reopen_fh(table, nodeid, req_flags, is_trunc).ok_or(libc::ENOENT)?;
+        let open_flags = if is_trunc {
+            0
+        } else if !wants_write {
+            FOPEN_KEEP_CACHE | FOPEN_NOFLUSH
+        } else {
+            FOPEN_KEEP_CACHE
+        };
+        return Ok(struct_to_bytes(&FuseOpenOut { fh, open_flags, padding: 0 }));
+    };
     if matches!(target, NodeTarget::RefPath { is_snapshot: true, .. }) {
         if wants_write {
             return Err(libc::EROFS);
@@ -271,7 +289,7 @@ pub fn handle_open(vol: &VolumeHandle, table: &InodeTable, nodeid: u64, body: &[
 pub fn handle_opendir(table: &InodeTable, nodeid: u64) -> FuseReply {
     let target = get_target(table, nodeid).ok_or(libc::ENOENT)?;
     let open_flags = match &target {
-        NodeTarget::RefPath { .. } => FOPEN_CACHE_DIR | FOPEN_KEEP_CACHE,
+        NodeTarget::RefPath { is_snapshot: true, .. } => FOPEN_CACHE_DIR | FOPEN_KEEP_CACHE,
         _ => 0,
     };
     let fh = alloc_fh(table, nodeid, target, 0);
@@ -304,41 +322,6 @@ pub fn handle_read(vol: &VolumeHandle, table: &InodeTable, nodeid: u64, body: &[
                 .map_err(|e| error_to_errno(&e))
         }
         _ => Err(libc::EISDIR),
-    }
-}
-
-fn resolve_parent_ino(table: &InodeTable, target: &NodeTarget) -> u64 {
-    match target {
-        NodeTarget::MultiRoot
-        | NodeTarget::BranchesDir
-        | NodeTarget::SnapshotsDir
-        | NodeTarget::MetaDir
-        | NodeTarget::MetaStatus => INO_ROOT,
-        NodeTarget::RefPath { ref_name, is_snapshot, path } => {
-            if path == "/" {
-                match table.mode {
-                    MountMode::SingleBranch(_) => INO_ROOT,
-                    MountMode::MultiBranch => {
-                        if *is_snapshot {
-                            INO_SNAPSHOTS_DIR
-                        } else if ref_name == "main" {
-                            INO_ROOT
-                        } else {
-                            INO_BRANCHES_DIR
-                        }
-                    }
-                }
-            } else {
-                intern_target(
-                    table,
-                    NodeTarget::RefPath {
-                        ref_name: ref_name.clone(),
-                        is_snapshot: *is_snapshot,
-                        path: parent_dir_path(path),
-                    },
-                )
-            }
-        }
     }
 }
 
@@ -735,7 +718,19 @@ fn check_posix_mode_bits(mode: u32, file_uid: u32, file_gid: u32, uid: u32, gid:
 
 pub fn handle_access(vol: &VolumeHandle, table: &InodeTable, nodeid: u64, uid: u32, gid: u32, body: &[u8]) -> FuseReply {
     let req: FuseAccessIn = read_struct(body).ok_or(libc::EINVAL)?;
+    let valid_mask = (libc::R_OK | libc::W_OK | libc::X_OK) as u32;
+    if (req.mask & !valid_mask) != 0 {
+        return Err(libc::EINVAL);
+    }
     if let Some(da) = get_detached_node_attr(table, nodeid) {
+        if (req.mask & (libc::W_OK as u32)) != 0 {
+            let g = vol.read();
+            if g.store.superblock.degraded_ro
+                || matches!(g.state.health, rafs_core::HealthState::DegradedReadOnly { .. })
+            {
+                return Err(libc::EROFS);
+            }
+        }
         check_posix_mode_bits(da.mode, da.uid, da.gid, uid, gid, req.mask, true)?;
         return ok_empty();
     }

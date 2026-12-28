@@ -165,8 +165,16 @@ pub(crate) struct FastWriteWalReplay {
     pub wal_extents: AHashMap<ExtentId, Option<ExtentRecord>>,
     pub wal_dedup: AHashMap<String, ExtentId>,
     pub uncertain_own_branches: AHashSet<String>,
+    pub uncertain_own_snaps: AHashSet<String>,
+    pub wal_upserted: AHashMap<ExtentId, ExtentRecord>,
+    pub wal_removed: AHashSet<ExtentId>,
+    pub wal_rc_deltas: AHashMap<ExtentId, i64>,
+    pub rc_inc_uncertain_below_eid: ExtentId,
+    pub rc_dec_uncertain_below_eid: ExtentId,
+    pub live_count_uncertain: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_wal_delta_to_maps(
     d: &StorageDelta,
     next_eid: &mut u64,
@@ -175,8 +183,14 @@ fn apply_wal_delta_to_maps(
     dedup_saved: &mut u64,
     wal_extents: &mut AHashMap<ExtentId, Option<ExtentRecord>>,
     wal_dedup: &mut AHashMap<String, ExtentId>,
+    wal_upserted: &mut AHashMap<ExtentId, ExtentRecord>,
+    wal_removed: &mut AHashSet<ExtentId>,
+    wal_rc_deltas: &mut AHashMap<ExtentId, i64>,
 ) {
     for &eid in &d.removed_extents {
+        wal_removed.insert(eid);
+        wal_upserted.remove(&eid);
+        wal_rc_deltas.remove(&eid);
         if let Some(Some(prev)) = wal_extents.insert(eid, None) {
             if wal_dedup.get(&prev.sha256_hex) == Some(&eid) {
                 wal_dedup.remove(&prev.sha256_hex);
@@ -187,12 +201,18 @@ fn apply_wal_delta_to_maps(
     }
     for rec in &d.upserted_extents {
         *next_off = (*next_off).max(rec.offset.saturating_add(rec.alloc_len));
+        wal_removed.remove(&rec.id);
+        wal_rc_deltas.remove(&rec.id);
+        wal_upserted.insert(rec.id, rec.clone());
         if rec.refcount > 0 {
             wal_dedup.insert(rec.sha256_hex.clone(), rec.id);
         }
         wal_extents.insert(rec.id, Some(rec.clone()));
     }
     for &(eid, rd) in &d.refcount_deltas {
+        if !wal_removed.contains(&eid) {
+            *wal_rc_deltas.entry(eid).or_insert(0) += rd;
+        }
         if rd < 0 {
             if let Some(Some(prev)) = wal_extents.insert(eid, None) {
                 if wal_dedup.get(&prev.sha256_hex) == Some(&eid) {
@@ -206,23 +226,6 @@ fn apply_wal_delta_to_maps(
     *next_eid = (*next_eid).max(d.next_extent_id);
     *dedup_hits = d.dedup_hits;
     *dedup_saved = d.dedup_saved_bytes;
-}
-
-fn apply_own_delta_local(own: &mut AHashMap<ExtentId, u64>, delta: &[(ExtentId, i64)]) {
-    for &(eid, d) in delta {
-        if d > 0 {
-            *own.entry(eid).or_insert(0) += d as u64;
-        } else if d < 0 {
-            let sub = (-d) as u64;
-            if let Some(cur) = own.get_mut(&eid) {
-                if *cur <= sub {
-                    own.remove(&eid);
-                } else {
-                    *cur -= sub;
-                }
-            }
-        }
-    }
 }
 
 pub(crate) fn resolve_live_extent(
@@ -249,23 +252,49 @@ pub(crate) fn replay_wal_for_fast_write(
     state: &mut VolumeState,
     buf: &[u8],
     blk_slices: &mut BlkSliceMap,
+    next_eid: u64,
+    dedup_hits: u64,
+    dedup_saved: u64,
+) -> RafsResult<Option<FastWriteWalReplay>> {
+    replay_wal_for_fast_write_opts(
+        file, sb, state, buf, blk_slices, next_eid, dedup_hits, dedup_saved, true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn replay_wal_for_fast_write_opts(
+    file: &File,
+    sb: &Superblock,
+    state: &mut VolumeState,
+    buf: &[u8],
+    blk_slices: &mut BlkSliceMap,
     mut next_eid: u64,
     mut dedup_hits: u64,
     mut dedup_saved: u64,
+    check_wal_headroom: bool,
 ) -> RafsResult<Option<FastWriteWalReplay>> {
     let scan = scan_wal_records(file, sb)?;
     if scan.bad_tail_detected {
         return Ok(None);
     }
-    let wal_used = scan.valid_end_offset.saturating_sub(sb.wal_region_offset);
-    if wal_used >= (sb.wal_region_size * 3) / 4 {
-        return Ok(None);
+    if check_wal_headroom {
+        let wal_used = scan.valid_end_offset.saturating_sub(sb.wal_region_offset);
+        if wal_used >= (sb.wal_region_size * 3) / 4 {
+            return Ok(None);
+        }
     }
     let mut next_off = sb.next_write_offset;
     let (mut last_seq, mut max_tx) = (sb.commit_seq, 0u64);
     let mut wal_extents: AHashMap<ExtentId, Option<ExtentRecord>> = AHashMap::new();
     let mut wal_dedup: AHashMap<String, ExtentId> = AHashMap::new();
     let mut uncertain_own_branches: AHashSet<String> = AHashSet::new();
+    let mut uncertain_own_snaps: AHashSet<String> = AHashSet::new();
+    let mut wal_upserted: AHashMap<ExtentId, ExtentRecord> = AHashMap::new();
+    let mut wal_removed: AHashSet<ExtentId> = AHashSet::new();
+    let mut wal_rc_deltas: AHashMap<ExtentId, i64> = AHashMap::new();
+    let mut rc_inc_uncertain_below_eid: ExtentId = 0;
+    let mut rc_dec_uncertain_below_eid: ExtentId = 0;
+    let mut live_count_uncertain = false;
 
     for rec in scan.records {
         last_seq = rec.commit_seq;
@@ -273,72 +302,233 @@ pub(crate) fn replay_wal_for_fast_write(
         let Ok(mutation) = decode_wal_mutation(&rec.payload) else {
             return Ok(None);
         };
-        let mut delta_to_apply: Option<(String, Vec<(ExtentId, i64)>)> = None;
         match &mutation {
-            WalMutation::WriteFileBlocks { branch: b, storage_delta, own_extents_delta, .. }
-            | WalMutation::ApplyNode { branch: b, storage_delta, own_extents_delta, .. }
-            | WalMutation::RenamePath { branch: b, storage_delta, own_extents_delta, .. }
-            | WalMutation::Hardlink { branch: b, storage_delta, own_extents_delta, .. } => {
+            WalMutation::WriteFileBlocks { storage_delta, .. }
+            | WalMutation::ApplyNode { storage_delta, .. }
+            | WalMutation::RenamePath { storage_delta, .. }
+            | WalMutation::Hardlink { storage_delta, .. } => {
                 if let Some(d) = storage_delta {
                     apply_wal_delta_to_maps(
                         d, &mut next_eid, &mut next_off, &mut dedup_hits, &mut dedup_saved,
-                        &mut wal_extents, &mut wal_dedup,
+                        &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas,
                     );
-                }
-                if !own_extents_delta.is_empty() {
-                    delta_to_apply = Some((b.clone(), own_extents_delta.clone()));
                 }
             }
             WalMutation::TruncateFile { branch: b, tail_delta, .. } => {
                 if let Some(d) = tail_delta {
                     apply_wal_delta_to_maps(
                         d, &mut next_eid, &mut next_off, &mut dedup_hits, &mut dedup_saved,
-                        &mut wal_extents, &mut wal_dedup,
+                        &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas,
                     );
                 }
                 uncertain_own_branches.insert(b.clone());
+                rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
+                rc_dec_uncertain_below_eid = rc_dec_uncertain_below_eid.max(next_eid);
+                live_count_uncertain = true;
             }
             WalMutation::PunchHole { branch: b, edge_delta, .. } => {
                 if let Some(d) = edge_delta {
                     apply_wal_delta_to_maps(
                         d, &mut next_eid, &mut next_off, &mut dedup_hits, &mut dedup_saved,
-                        &mut wal_extents, &mut wal_dedup,
+                        &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas,
                     );
                 }
                 uncertain_own_branches.insert(b.clone());
+                rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
+                rc_dec_uncertain_below_eid = rc_dec_uncertain_below_eid.max(next_eid);
+                live_count_uncertain = true;
+            }
+            WalMutation::ImportDelta3(op) => {
+                if let Some(ref d) = op.storage_delta {
+                    apply_wal_delta_to_maps(
+                        d, &mut next_eid, &mut next_off, &mut dedup_hits, &mut dedup_saved,
+                        &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas,
+                    );
+                }
+                if op.as_branch && !op.own_extents.is_empty() {
+                    uncertain_own_branches.insert(op.import_name.clone());
+                }
+            }
+            WalMutation::ImportDirBatch(op) => {
+                if let Some(ref d) = op.storage_delta {
+                    apply_wal_delta_to_maps(
+                        d, &mut next_eid, &mut next_off, &mut dedup_hits, &mut dedup_saved,
+                        &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas,
+                    );
+                }
             }
             WalMutation::ReflinkRange { dst_branch, .. } => {
                 uncertain_own_branches.insert(dst_branch.clone());
+                rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
+                rc_dec_uncertain_below_eid = rc_dec_uncertain_below_eid.max(next_eid);
+                live_count_uncertain = true;
+            }
+            WalMutation::CreateSnapshot { meta, source_branch, .. } => {
+                if let Some(br) = state.branches.get(source_branch) {
+                    if br.overlay_base_snap.is_some() && !uncertain_own_branches.contains(source_branch) {
+                        for (&eid, &cnt) in &br.own_extents {
+                            if cnt > 0 && !wal_removed.contains(&eid) {
+                                *wal_rc_deltas.entry(eid).or_insert(0) += cnt as i64;
+                            }
+                        }
+                    } else {
+                        if br.overlay_base_snap.is_some() {
+                            uncertain_own_snaps.insert(meta.name.clone());
+                        }
+                        rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
+                    }
+                } else {
+                    uncertain_own_snaps.insert(meta.name.clone());
+                    rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
+                }
+            }
+            WalMutation::CreateCheckpoint { snap_meta, source_branch, .. } => {
+                if let Some(br) = state.branches.get(source_branch) {
+                    if br.overlay_base_snap.is_some() && !uncertain_own_branches.contains(source_branch) {
+                        for (&eid, &cnt) in &br.own_extents {
+                            if cnt > 0 && !wal_removed.contains(&eid) {
+                                *wal_rc_deltas.entry(eid).or_insert(0) += cnt as i64;
+                            }
+                        }
+                    } else {
+                        if br.overlay_base_snap.is_some() {
+                            uncertain_own_snaps.insert(snap_meta.name.clone());
+                        }
+                        rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
+                    }
+                } else {
+                    uncertain_own_snaps.insert(snap_meta.name.clone());
+                    rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
+                }
             }
             WalMutation::ForkBranch { source_ref, meta, .. } => {
-                if state.snapshots.get(source_ref).and_then(|s| s.overlay_base_snap.as_ref()).is_some() {
-                    uncertain_own_branches.insert(meta.name.clone());
+                if let Some(sn) = state.snapshots.get(source_ref) {
+                    if let Some(root_base) = sn.overlay_base_snap.as_deref() {
+                        if state.snapshots.contains_key(root_base) && !uncertain_own_snaps.contains(source_ref) {
+                            for (&eid, &cnt) in &sn.own_extents {
+                                if cnt > 0 && !wal_removed.contains(&eid) {
+                                    *wal_rc_deltas.entry(eid).or_insert(0) += cnt as i64;
+                                }
+                            }
+                        } else {
+                            uncertain_own_branches.insert(meta.name.clone());
+                            rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
+                        }
+                    }
+                } else {
+                    rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
+                }
+            }
+            WalMutation::DeleteBranch { name, .. } => {
+                if let Some(br) = state.branches.get(name) {
+                    let known_ov = br.overlay_base_snap.is_some()
+                        && !uncertain_own_branches.contains(name)
+                        && br.own_extents.keys().all(|&eid| eid >= rc_dec_uncertain_below_eid);
+                    if known_ov {
+                        for (&eid, &cnt) in &br.own_extents {
+                            if cnt > 0 && !wal_removed.contains(&eid) {
+                                *wal_rc_deltas.entry(eid).or_insert(0) -= cnt as i64;
+                            }
+                            if let Some(Some(prev)) = wal_extents.insert(eid, None) {
+                                if wal_dedup.get(&prev.sha256_hex) == Some(&eid) {
+                                    wal_dedup.remove(&prev.sha256_hex);
+                                }
+                            } else {
+                                wal_dedup.retain(|_, v| *v != eid);
+                            }
+                        }
+                    } else {
+                        rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
+                        rc_dec_uncertain_below_eid = rc_dec_uncertain_below_eid.max(next_eid);
+                        live_count_uncertain = true;
+                    }
                 }
             }
             WalMutation::MetaPolicy { op, .. } => match op {
+                MetaPolicyOp::SetSnapshotPin { .. }
+                | MetaPolicyOp::AddGuardrail { .. }
+                | MetaPolicyOp::RemoveGuardrail { .. }
+                | MetaPolicyOp::SetBranchQuota { .. }
+                | MetaPolicyOp::SetBranchLease { .. } => {}
+                MetaPolicyOp::ForkBranchBatch { effective_source, branches } => {
+                    if let Some(sn) = state.snapshots.get(effective_source) {
+                        if let Some(root_base) = sn.overlay_base_snap.as_deref() {
+                            if state.snapshots.contains_key(root_base) && !uncertain_own_snaps.contains(effective_source) {
+                                let mult = branches.len() as i64;
+                                for (&eid, &cnt) in &sn.own_extents {
+                                    if cnt > 0 && !wal_removed.contains(&eid) {
+                                        *wal_rc_deltas.entry(eid).or_insert(0) += (cnt as i64) * mult;
+                                    }
+                                }
+                            } else {
+                                rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
+                                for (m, _, _) in branches {
+                                    uncertain_own_branches.insert(m.name.clone());
+                                }
+                            }
+                        }
+                    } else {
+                        rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
+                    }
+                }
                 MetaPolicyOp::CloneFile { branch: b, .. }
                 | MetaPolicyOp::ResetBranch { name: b, .. }
                 | MetaPolicyOp::RollbackBranch { branch: b, .. } => {
                     uncertain_own_branches.insert(b.clone());
+                    rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
+                    rc_dec_uncertain_below_eid = rc_dec_uncertain_below_eid.max(next_eid);
+                    live_count_uncertain = true;
                 }
-                MetaPolicyOp::ForkBranchBatch { effective_source, branches } => {
-                    if state.snapshots.get(effective_source).and_then(|s| s.overlay_base_snap.as_ref()).is_some() {
-                        for (m, _, _) in branches {
-                            uncertain_own_branches.insert(m.name.clone());
+                MetaPolicyOp::DeleteSnapshot { name, .. } => {
+                    let has_dep = state.branches.values().any(|b| b.overlay_base_snap.as_deref() == Some(name.as_str()))
+                        || state.snapshots.values().any(|sn| sn.overlay_base_snap.as_deref() == Some(name.as_str()));
+                    let known_ov = !has_dep && state.snapshots.get(name).map(|sn| {
+                        sn.overlay_base_snap.is_some()
+                            && !uncertain_own_snaps.contains(name)
+                            && sn.own_extents.keys().all(|&eid| eid >= rc_dec_uncertain_below_eid)
+                    }).unwrap_or(false);
+                    if known_ov {
+                        if let Some(sn) = state.snapshots.get(name) {
+                            for (&eid, &cnt) in &sn.own_extents {
+                                if cnt > 0 && !wal_removed.contains(&eid) {
+                                    *wal_rc_deltas.entry(eid).or_insert(0) -= cnt as i64;
+                                }
+                                if let Some(Some(prev)) = wal_extents.insert(eid, None) {
+                                    if wal_dedup.get(&prev.sha256_hex) == Some(&eid) {
+                                        wal_dedup.remove(&prev.sha256_hex);
+                                    }
+                                } else {
+                                    wal_dedup.retain(|_, v| *v != eid);
+                                }
+                            }
                         }
+                    } else {
+                        for (bn, b) in &state.branches {
+                            if b.overlay_base_snap.as_deref() == Some(name.as_str()) {
+                                uncertain_own_branches.insert(bn.clone());
+                            }
+                        }
+                        for (sn_k, sn_v) in &state.snapshots {
+                            if sn_v.overlay_base_snap.as_deref() == Some(name.as_str()) {
+                                uncertain_own_snaps.insert(sn_k.clone());
+                            }
+                        }
+                        rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
+                        rc_dec_uncertain_below_eid = rc_dec_uncertain_below_eid.max(next_eid);
+                        live_count_uncertain = true;
                     }
                 }
-                _ => {}
+                MetaPolicyOp::PromoteBranch(_)
+                | MetaPolicyOp::MergeBranch(_) => {
+                    rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
+                    rc_dec_uncertain_below_eid = rc_dec_uncertain_below_eid.max(next_eid);
+                    live_count_uncertain = true;
+                }
             },
-            _ => {}
+            WalMutation::SetNodeMeta { .. } => {}
         }
         if !try_replay_wal_tree_only(state, mutation, Some((buf, blk_slices)))? {
             return Ok(None);
-        }
-        if let Some((b, odelta)) = delta_to_apply {
-            if let Some(br) = state.branches.get_mut(&b) {
-                apply_own_delta_local(&mut br.own_extents, &odelta);
-            }
         }
     }
     Ok(Some(FastWriteWalReplay {
@@ -352,11 +542,19 @@ pub(crate) fn replay_wal_for_fast_write(
         wal_extents,
         wal_dedup,
         uncertain_own_branches,
+        uncertain_own_snaps,
+        wal_upserted,
+        wal_removed,
+        wal_rc_deltas,
+        rc_inc_uncertain_below_eid,
+        rc_dec_uncertain_below_eid,
+        live_count_uncertain,
     }))
 }
 
 
 pub(crate) fn apply_refcount_deltas(store: &mut rafs_storage::StorageState, deltas: &[(ExtentId, i64)]) {
+    let mut freed_any = false;
     for &(eid, d) in deltas {
         if d > 0 {
             if let Some(rec) = store.extents.get_mut(&eid) {
@@ -377,8 +575,13 @@ pub(crate) fn apply_refcount_deltas(store: &mut rafs_storage::StorageState, delt
                 if let Some(rec) = store.extents.remove(&eid) {
                     store.live_extent_bytes = store.live_extent_bytes.saturating_sub(rec.payload_len as u64);
                     rafs_storage::dedup_index_remove(store, &rec.sha256_hex, eid);
+                    rafs_storage::free_index_insert(&mut store.free_index, rec.offset, rec.alloc_len);
+                    freed_any = true;
                 }
             }
         }
+    }
+    if freed_any {
+        rafs_storage::sync_free_slots_vec(store);
     }
 }

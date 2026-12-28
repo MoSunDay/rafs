@@ -100,8 +100,12 @@ pub fn try_fast_reset_branch(path: &Path, name: &str) -> RafsResult<Option<Branc
     if base_seq == 0 {
         return Ok(None);
     }
-    let Some(old_hash) = br.root_hash.clone() else {
-        return Ok(None);
+    let old_hash = match br.root_hash.clone() {
+        Some(h) => h,
+        None => match crate::fast_wal_dirty::resolve_branch_root_hash_from_tree(&ctx.file, &ctx.sb, name)? {
+            Some(h) => h,
+            None => return Ok(None),
+        },
     };
     let Some((base_snap_meta, _)) = ctx.tail.snapshots.values().find(|(s, _)| s.snapshot_seq == base_seq) else {
         return Ok(None);
@@ -150,8 +154,12 @@ pub fn try_fast_delete_branch(
     if br.meta.pinned && !force {
         return Ok(None);
     }
-    let Some(old_hash) = br.root_hash.clone() else {
-        return Ok(None);
+    let old_hash = match br.root_hash.clone() {
+        Some(h) => h,
+        None => match crate::fast_wal_dirty::resolve_branch_root_hash_from_tree(&ctx.file, &ctx.sb, name)? {
+            Some(h) => h,
+            None => return Ok(None),
+        },
     };
     let audit = AuditEvent {
         seq: ctx.tail.next_audit_seq,
@@ -218,22 +226,26 @@ pub fn try_fast_fork_branch_batch(
                 sn.root_hash.clone(),
             )
         } else if let Some(br) = ctx.tail.branches.get(source_ref) {
-            let Some(ref br_hash) = br.root_hash else {
-                return Ok(None);
+            let br_hash = match br.root_hash.clone() {
+                Some(h) => h,
+                None => match crate::fast_wal_dirty::resolve_branch_root_hash_from_tree(&ctx.file, &ctx.sb, source_ref)? {
+                    Some(h) => h,
+                    None => return Ok(None),
+                },
             };
             let mut anc = br.ancestor_snapshots.clone();
             let (seq, sname) = if let Some((sn, _)) = ctx
                 .tail
                 .snapshots
                 .values()
-                .filter(|(s, _)| s.source_branch == source_ref && &s.root_hash == br_hash)
+                .filter(|(s, _)| s.source_branch == source_ref && s.root_hash == br_hash)
                 .max_by_key(|(s, ov_base)| (ov_base.is_none(), s.snapshot_seq))
             {
                 (sn.snapshot_seq, sn.name.clone())
             } else {
                 let forbidden: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
                 let Some((seq, sname, snap_frame)) =
-                    plan_branch_auto_base_snap(&ctx, source_ref, br_hash, ts, &forbidden)
+                    plan_branch_auto_base_snap(&ctx, source_ref, &br_hash, ts, &forbidden)
                 else {
                     return Ok(None);
                 };

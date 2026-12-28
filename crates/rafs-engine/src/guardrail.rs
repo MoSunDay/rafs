@@ -140,6 +140,9 @@ pub fn enforce_guardrails(
     raw_path: &str,
     agent_id: Option<String>,
 ) -> RafsResult<()> {
+    if !state.branches.contains_key(branch) {
+        return Err(RafsError::NotFound(format!("branch '{branch}' not found")));
+    }
     if state.guardrails.is_empty() {
         return Ok(());
     }

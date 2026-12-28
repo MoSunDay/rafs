@@ -2,7 +2,7 @@ use rafs_core::{RafsError, RafsResult};
 use rafs_engine::{
     create_volume_handle, open_volume_handle, open_volume_handle_readonly,
     open_volume_summary_readonly, open_volume_trees_readonly, read_file_fast, readdir_entries, try_fast_clone_file, try_fast_write_file_v2,
-    resolve_ref_tree, set_durable_writes, vol_export_to_host_dir, vol_import_host_dir, vol_reflink,
+    import_host_dir_fast, resolve_ref_tree, set_durable_writes, vol_export_to_host_dir, vol_reflink,
     vol_sync_checkpoint, vol_write_file,
 };
 use rafs_fuse::{run_fuse_foreground, MountMode};
@@ -105,8 +105,7 @@ pub fn run_import_dir(
     prefix: &str,
     as_json: bool,
 ) -> RafsResult<()> {
-    let (vol, _) = open_volume_handle(volume)?;
-    let stats = vol_import_host_dir(&vol, branch, src, prefix)?;
+    let stats = import_host_dir_fast(volume, branch, src, prefix)?;
     emit_output(&stats, as_json)
 }
 

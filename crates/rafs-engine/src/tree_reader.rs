@@ -153,14 +153,49 @@ fn hydrate_file_blocks_at(
     hydrate_file_blocks_at(child, &comps[1..], buf, blk_slices)
 }
 
-fn inherit_tree_overlay_base(state: &VolumeState, snap_name: &str) -> Option<String> {
+fn inherit_tree_overlay_state(
+    state: &VolumeState,
+    snap_name: &str,
+) -> (Option<String>, crate::branch_accounting::OwnExtentMap) {
     match state.snapshots.get(snap_name) {
         Some(sn) => match sn.overlay_base_snap.as_deref() {
-            Some(root_base) if state.snapshots.contains_key(root_base) => Some(root_base.to_string()),
-            Some(_) => None,
-            None => Some(snap_name.to_string()),
+            Some(root_base) if state.snapshots.contains_key(root_base) => {
+                (Some(root_base.to_string()), sn.own_extents.clone())
+            }
+            Some(_) => (None, Default::default()),
+            None => (Some(snap_name.to_string()), Default::default()),
         },
-        None => None,
+        None => (None, Default::default()),
+    }
+}
+
+fn apply_tree_own_delta(br: &mut BranchRecord, deltas: &[(rafs_core::ExtentId, i64)]) {
+    if br.overlay_base_snap.is_none() || deltas.is_empty() { return; }
+    for &(eid, d) in deltas {
+        if d > 0 {
+            *br.own_extents.entry(eid).or_insert(0) += d as u64;
+        } else if d < 0 {
+            let sub = (-d) as u64;
+            if let Some(cur) = br.own_extents.get_mut(&eid) {
+                if *cur <= sub { br.own_extents.remove(&eid); } else { *cur -= sub; }
+            }
+        }
+    }
+}
+
+fn rebind_hardlink_slices(
+    node: &Arc<FsNode>,
+    target_ino: u64,
+    sl: (usize, u32),
+    slices: &mut BlkSliceMap,
+) {
+    if node.inode_id == target_ino {
+        slices.insert(Arc::as_ptr(node), sl);
+    }
+    if let NodeKind::Dir { entries } = &node.kind {
+        for child in entries.values() {
+            rebind_hardlink_slices(child, target_ino, sl, slices);
+        }
     }
 }
 
@@ -173,9 +208,10 @@ pub(crate) fn try_replay_wal_tree_only(
         WalMutation::CreateSnapshot { meta, source_branch, audit } => {
             let Some(br) = state.branches.get(&source_branch).cloned() else { return Ok(false); };
             state.next_snapshot_seq = state.next_snapshot_seq.max(meta.snapshot_seq + 1);
+            let own = if br.overlay_base_snap.is_some() { br.own_extents } else { Default::default() };
             state.snapshots.insert(meta.name.clone(), SnapshotRecord {
                 meta, tree: br.tree, overlay_base_snap: br.overlay_base_snap,
-                own_extents: crate::branch_accounting::OwnExtentMap::new(), cached_inode_count: 0,
+                own_extents: own, cached_inode_count: 0,
             });
             push_opt_audit(state, audit);
             Ok(true)
@@ -192,10 +228,10 @@ pub(crate) fn try_replay_wal_tree_only(
         }
         WalMutation::ForkBranch { source_ref, meta, ancestor_snapshots, audit } => {
             let Ok(tree) = resolve_ref_tree(state, &source_ref).cloned() else { return Ok(false); };
-            let ov_base = inherit_tree_overlay_base(state, &source_ref);
+            let (ov_base, ov_own) = inherit_tree_overlay_state(state, &source_ref);
             state.branches.insert(meta.name.clone(), BranchRecord {
                 meta, tree, ancestor_snapshots, overlay_base_snap: ov_base,
-                own_extents: crate::branch_accounting::OwnExtentMap::new(), usage_cache: None,
+                own_extents: ov_own, usage_cache: None,
             });
             push_opt_audit(state, audit);
             Ok(true)
@@ -222,20 +258,21 @@ pub(crate) fn try_replay_wal_tree_only(
                 }
                 MetaPolicyOp::ResetBranch { name, base_snap_name } => {
                     let Some(sn) = state.snapshots.get(&base_snap_name).cloned() else { return Ok(false); };
-                    let ov_base = inherit_tree_overlay_base(state, &base_snap_name);
+                    let (ov_base, ov_own) = inherit_tree_overlay_state(state, &base_snap_name);
                     if let Some(b) = state.branches.get_mut(&name) {
                         b.tree = sn.tree;
                         b.overlay_base_snap = ov_base;
+                        b.own_extents = ov_own;
                         b.meta.updated_at_ms = updated_at_ms;
                     }
                 }
                 MetaPolicyOp::ForkBranchBatch { effective_source, branches } => {
                     let Some(sn) = state.snapshots.get(&effective_source).cloned() else { return Ok(false); };
-                    let ov_base = inherit_tree_overlay_base(state, &effective_source);
+                    let (ov_base, ov_own) = inherit_tree_overlay_state(state, &effective_source);
                     for (meta, ancestor_snapshots, ev) in branches {
                         state.branches.insert(meta.name.clone(), BranchRecord {
                             meta, tree: sn.tree.clone(), ancestor_snapshots,
-                            overlay_base_snap: ov_base.clone(), own_extents: crate::branch_accounting::OwnExtentMap::new(), usage_cache: None,
+                            overlay_base_snap: ov_base.clone(), own_extents: ov_own.clone(), usage_cache: None,
                         });
                         push_opt_audit(state, ev);
                     }
@@ -245,10 +282,16 @@ pub(crate) fn try_replay_wal_tree_only(
                 }
                 MetaPolicyOp::DeleteSnapshot { name, .. } => {
                     for b in state.branches.values_mut() {
-                        if b.overlay_base_snap.as_deref() == Some(name.as_str()) { b.overlay_base_snap = None; }
+                        if b.overlay_base_snap.as_deref() == Some(name.as_str()) {
+                            b.overlay_base_snap = None;
+                            b.own_extents.clear();
+                        }
                     }
                     for s in state.snapshots.values_mut() {
-                        if s.overlay_base_snap.as_deref() == Some(name.as_str()) { s.overlay_base_snap = None; }
+                        if s.overlay_base_snap.as_deref() == Some(name.as_str()) {
+                            s.overlay_base_snap = None;
+                            s.own_extents.clear();
+                        }
                     }
                     state.snapshots.remove(&name);
                     state.checkpoints.retain(|c| c.snapshot_name != name);
@@ -265,15 +308,23 @@ pub(crate) fn try_replay_wal_tree_only(
                     let Some(old_br) = state.branches.get(&branch).cloned() else { return Ok(false); };
                     let Some(target_sn) = state.snapshots.get(&target_snapshot).cloned() else { return Ok(false); };
                     state.next_snapshot_seq = state.next_snapshot_seq.max(safety_snap_meta.snapshot_seq + 1);
+                    let safety_own = if old_br.overlay_base_snap.is_some() { old_br.own_extents } else { Default::default() };
                     state.snapshots.insert(safety_snap_name, SnapshotRecord {
                         meta: safety_snap_meta,
                         tree: old_br.tree,
                         overlay_base_snap: old_br.overlay_base_snap,
-                        own_extents: crate::branch_accounting::OwnExtentMap::new(),
+                        own_extents: safety_own,
                         cached_inode_count: 0,
                     });
+                    let (resolved_ov, resolved_own) = if branch == "main" {
+                        (None, Default::default())
+                    } else {
+                        inherit_tree_overlay_state(state, &target_snapshot)
+                    };
                     if let Some(b) = state.branches.get_mut(&branch) {
                         b.tree = target_sn.tree;
+                        b.overlay_base_snap = resolved_ov;
+                        b.own_extents = resolved_own;
                         if branch != "main" {
                             b.meta.base_snapshot_seq = target_sn.meta.snapshot_seq;
                             if !b.ancestor_snapshots.contains(&target_sn.meta.snapshot_seq) {
@@ -341,43 +392,68 @@ pub(crate) fn try_replay_wal_tree_only(
                     let Some(old_target) = state.branches.get(&op.target_branch).cloned() else { return Ok(false); };
                     let Some(src_tree) = state.branches.get(&op.source_branch).map(|b| b.tree.clone()) else { return Ok(false); };
                     state.next_snapshot_seq = state.next_snapshot_seq.max(op.safety_snap_meta.snapshot_seq + 1);
+                    let safety_own = if old_target.overlay_base_snap.is_some() { old_target.own_extents } else { Default::default() };
                     state.snapshots.insert(op.safety_snap_name, SnapshotRecord {
                         meta: op.safety_snap_meta,
                         tree: old_target.tree,
                         overlay_base_snap: old_target.overlay_base_snap,
-                        own_extents: crate::branch_accounting::OwnExtentMap::new(),
+                        own_extents: safety_own,
                         cached_inode_count: 0,
                     });
                     if let Some(tbr) = state.branches.get_mut(&op.target_branch) {
                         tbr.tree = src_tree;
                         tbr.overlay_base_snap = None;
+                        tbr.own_extents.clear();
                         tbr.meta.updated_at_ms = updated_at_ms;
                     }
                     push_opt_audit(state, Some(op.safety_audit));
                     push_opt_audit(state, Some(op.promote_audit));
                 }
                 MetaPolicyOp::MergeBranch(op) => {
-                    if hydrate_buf.is_some() {
-                        return Ok(false);
-                    }
                     let Ok(plan) = crate::merge::compute_merge_plan(state, &op.source_branch, &op.target_branch, op.strategy) else {
                         return Ok(false);
                     };
+                    let mut saved_slices: Vec<(String, (usize, u32))> = Vec::new();
+                    if let Some((_, ref slices)) = hydrate_buf {
+                        if !slices.is_empty() {
+                            for entry in plan.dels.iter().chain(plan.adds_mods.iter()) {
+                                if let Ok(old_n) = lookup_node(&plan.target_tree, &entry.path) {
+                                    if old_n.nlink > 1 {
+                                        return Ok(false);
+                                    }
+                                }
+                            }
+                            for entry in &plan.adds_mods {
+                                if let Ok(src_n) = lookup_node(&plan.source_tree, &entry.path) {
+                                    crate::fast_wal_dirty::collect_subtree_blk_slices(&src_n, &entry.path, slices, &mut saved_slices);
+                                }
+                            }
+                        }
+                    }
                     let Ok((merged, _)) = crate::merge::apply_merge_plan_to_tree(&plan, updated_at_ms) else {
                         return Ok(false);
                     };
+                    if let Some((_, ref mut slices)) = hydrate_buf {
+                        for (p, sl) in saved_slices {
+                            if let Ok(new_n) = lookup_node(&merged, &p) {
+                                slices.insert(Arc::as_ptr(&new_n), sl);
+                            }
+                        }
+                    }
                     let Some(old_target) = state.branches.get(&op.target_branch).cloned() else { return Ok(false); };
                     state.next_snapshot_seq = state.next_snapshot_seq.max(op.safety_snap_meta.snapshot_seq + 1);
+                    let safety_own = if old_target.overlay_base_snap.is_some() { old_target.own_extents } else { Default::default() };
                     state.snapshots.insert(op.safety_snap_name, SnapshotRecord {
                         meta: op.safety_snap_meta,
                         tree: old_target.tree,
                         overlay_base_snap: old_target.overlay_base_snap,
-                        own_extents: crate::branch_accounting::OwnExtentMap::new(),
+                        own_extents: safety_own,
                         cached_inode_count: 0,
                     });
                     if let Some(tbr) = state.branches.get_mut(&op.target_branch) {
                         tbr.tree = merged;
                         tbr.overlay_base_snap = None;
+                        tbr.own_extents.clear();
                         tbr.meta.updated_at_ms = updated_at_ms;
                     }
                     push_opt_audit(state, Some(op.safety_audit));
@@ -394,14 +470,18 @@ pub(crate) fn try_replay_wal_tree_only(
         } => {
             let comps = split_path_components(&path)?;
             let Some(br) = state.branches.get_mut(&branch) else { return Ok(false); };
-            let old_slice = hydrate_buf.as_ref().and_then(|(_, s)| {
-                lookup_node(&br.tree, &path).ok().and_then(|n| s.get(&Arc::as_ptr(&n)).copied())
+            let old_info = hydrate_buf.as_ref().and_then(|(_, s)| {
+                lookup_node(&br.tree, &path).ok().and_then(|n| {
+                    s.get(&Arc::as_ptr(&n)).copied().map(|sl| (n.inode_id, n.nlink, sl))
+                })
             });
             crate::posix_mut::apply_wal_set_node_meta_mut(
                 &mut br.tree.root, &comps, mode, uid, gid, ctime_ms, mtime_ms, xattrs, tree_hash, updated_at_ms,
             )?;
-            if let (Some(sl), Some((_, ref mut slices))) = (old_slice, hydrate_buf.as_mut()) {
-                if let Ok(new_arc) = lookup_node(&br.tree, &path) {
+            if let (Some((ino, nlink, sl)), Some((_, ref mut slices))) = (old_info, hydrate_buf.as_mut()) {
+                if nlink > 1 {
+                    rebind_hardlink_slices(&br.tree.root, ino, sl, slices);
+                } else if let Ok(new_arc) = lookup_node(&br.tree, &path) {
                     slices.insert(Arc::as_ptr(&new_arc), sl);
                 }
             }
@@ -411,7 +491,7 @@ pub(crate) fn try_replay_wal_tree_only(
             Ok(true)
         }
         WalMutation::ApplyNode {
-            branch, path, node, next_inode_id, updated_at_ms, content_seq, audit, ..
+            branch, path, node, next_inode_id, updated_at_ms, content_seq, audit, own_extents_delta, ..
         } => {
             let comps = split_path_components(&path)?;
             let Some(br) = state.branches.get_mut(&branch) else { return Ok(false); };
@@ -425,11 +505,23 @@ pub(crate) fn try_replay_wal_tree_only(
             }
             let old_hl = crate::posix_mut::lookup_node_ref(&br.tree.root, &comps)
                 .ok().filter(|n| n.nlink > 1).map(|n| (n.inode_id, n.nlink));
+            let old_hl_slice = old_hl.and_then(|(ino, _)| {
+                hydrate_buf.as_ref().and_then(|(_, s)| {
+                    lookup_node(&br.tree, &path).ok().and_then(|n| s.get(&Arc::as_ptr(&n)).copied().map(|sl| (ino, sl)))
+                })
+            });
             let new_hl = node.as_ref().filter(|n| n.nlink > 1).cloned();
             replace_node_at_mut(&mut br.tree.root, &comps, node, updated_at_ms)?;
             crate::hardlink_sync::apply_node_hardlink_post_wal(
                 &mut br.tree.root, &comps, old_hl, new_hl.as_ref(), updated_at_ms,
             )?;
+            let same_hl = old_hl.map(|(i, _)| i) == new_hl.as_ref().map(|n| n.inode_id);
+            if !same_hl {
+                if let (Some((ino, sl)), Some((_, ref mut slices))) = (old_hl_slice, hydrate_buf.as_mut()) {
+                    rebind_hardlink_slices(&br.tree.root, ino, sl, slices);
+                }
+            }
+            apply_tree_own_delta(br, &own_extents_delta);
             br.tree.next_inode_id = br.tree.next_inode_id.max(next_inode_id);
             br.meta.updated_at_ms = updated_at_ms;
             state.content_seq = state.content_seq.max(content_seq);
@@ -438,7 +530,7 @@ pub(crate) fn try_replay_wal_tree_only(
         }
         WalMutation::WriteFileBlocks {
             branch, path, inode_id, mode, uid, gid, ctime_ms, mtime_ms, nlink, xattrs, size,
-            updated_blocks, content_hash, tree_hash, next_inode_id, updated_at_ms, content_seq, audit, ..
+            updated_blocks, content_hash, tree_hash, next_inode_id, updated_at_ms, content_seq, audit, own_extents_delta, ..
         } => {
             let comps = split_path_components(&path)?;
             let Some(br) = state.branches.get_mut(&branch) else { return Ok(false); };
@@ -457,6 +549,7 @@ pub(crate) fn try_replay_wal_tree_only(
                     )?;
                 }
             }
+            apply_tree_own_delta(br, &own_extents_delta);
             br.tree.next_inode_id = br.tree.next_inode_id.max(next_inode_id);
             br.meta.updated_at_ms = updated_at_ms;
             state.content_seq = state.content_seq.max(content_seq);
@@ -464,7 +557,7 @@ pub(crate) fn try_replay_wal_tree_only(
             Ok(true)
         }
         WalMutation::RenamePath {
-            branch, from, to, exchange, updated_at_ms, content_seq, audit, ..
+            branch, from, to, exchange, updated_at_ms, content_seq, audit, own_extents_delta, ..
         } => {
             let Some(br) = state.branches.get_mut(&branch) else { return Ok(false); };
             if !exchange {
@@ -477,32 +570,38 @@ pub(crate) fn try_replay_wal_tree_only(
             let _ = crate::posix_dir_mut::apply_wal_rename_mut(
                 &mut br.tree, &from, &to, exchange, updated_at_ms,
             )?;
+            apply_tree_own_delta(br, &own_extents_delta);
             br.meta.updated_at_ms = updated_at_ms;
             state.content_seq = state.content_seq.max(content_seq);
             push_opt_audit(state, audit);
             Ok(true)
         }
         WalMutation::Hardlink {
-            branch, src, dst, updated_at_ms, content_seq, audit, ..
+            branch, src, dst, updated_at_ms, content_seq, audit, own_extents_delta, ..
         } => {
             let Some(br) = state.branches.get_mut(&branch) else { return Ok(false); };
             let Ok(src_arc) = lookup_node(&br.tree, &src) else { return Ok(false); };
-            if src_arc.nlink > 1 && hydrate_buf.as_ref().map(|(_, s)| !s.is_empty()).unwrap_or(false) {
-                return Ok(false);
-            }
+            let src_ino = src_arc.inode_id;
             let src_slice = hydrate_buf
                 .as_ref()
                 .and_then(|(_, s)| s.get(&Arc::as_ptr(&src_arc)).copied());
             crate::posix_dir_mut::apply_wal_hardlink_mut(&mut br.tree, &src, &dst, updated_at_ms)?;
             if let (Some(sl), Some((_, ref mut slices))) = (src_slice, hydrate_buf.as_mut()) {
-                if let Ok(new_arc) = lookup_node(&br.tree, &dst) {
-                    slices.insert(Arc::as_ptr(&new_arc), sl);
-                }
+                rebind_hardlink_slices(&br.tree.root, src_ino, sl, slices);
             }
+            apply_tree_own_delta(br, &own_extents_delta);
             br.meta.updated_at_ms = updated_at_ms;
             state.content_seq = state.content_seq.max(content_seq);
             push_opt_audit(state, audit);
             Ok(true)
+        }
+        WalMutation::ImportDelta3(op) => crate::wal_replay_r12::replay_import_delta3_tree_only(state, *op),
+        WalMutation::ImportDirBatch(op) => {
+            let bname = op.branch.clone();
+            let odelta = op.own_extents_delta.clone();
+            let ok = crate::wal_replay_r12::replay_import_dir_batch_tree_only(state, *op)?;
+            if ok { if let Some(br) = state.branches.get_mut(&bname) { apply_tree_own_delta(br, &odelta); } }
+            Ok(ok)
         }
         _ => Ok(false),
     }

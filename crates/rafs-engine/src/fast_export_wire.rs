@@ -7,7 +7,7 @@ use crate::dedup_index_disk::bsearch_extent_record_on_disk;
 use crate::dir_hash::DirAccCache;
 use crate::tree::{BlockMap, BlockRef, ChunkHashCache, FsNode, FsTree, NodeKind};
 use crate::tree_reader::BlkSliceMap;
-use ahash::AHashMap;
+use ahash::{AHashMap, AHashSet};
 use rafs_core::{hex_to_hash, ExtentId, Hash32, RafsError, RafsResult, Superblock};
 use rafs_storage::ExtentRecord;
 use std::collections::BTreeMap;
@@ -89,9 +89,17 @@ pub(crate) fn for_each_file_block(
 
 fn index_base_nodes<'a>(
     node: &'a Arc<FsNode>,
-    out: &mut AHashMap<&'a str, &'a Arc<FsNode>>,
+    out: &mut AHashMap<&'a str, Option<&'a Arc<FsNode>>>,
 ) {
-    out.entry(node.tree_hash.as_str()).or_insert(node);
+    match out.get_mut(node.tree_hash.as_str()) {
+        None => {
+            out.insert(node.tree_hash.as_str(), Some(node));
+        }
+        Some(Some(prev)) if prev.inode_id != node.inode_id => {
+            *out.get_mut(node.tree_hash.as_str()).unwrap() = None;
+        }
+        _ => {}
+    }
     if let NodeKind::Dir { entries } = &node.kind {
         for child in entries.values() {
             index_base_nodes(child, out);
@@ -115,7 +123,7 @@ enum DeltaNode<'a> {
 
 fn collect_postorder_v3<'a>(
     node: &'a Arc<FsNode>,
-    base_idx: &AHashMap<&'a str, &'a Arc<FsNode>>,
+    base_idx: &AHashMap<&'a str, Option<&'a Arc<FsNode>>>,
     seen: &mut AHashMap<*const FsNode, u32>,
     ordered: &mut Vec<DeltaNode<'a>>,
 ) -> u32 {
@@ -123,7 +131,7 @@ fn collect_postorder_v3<'a>(
     if let Some(&idx) = seen.get(&ptr) {
         return idx;
     }
-    if let Some(&bn) = base_idx.get(node.tree_hash.as_str()) {
+    if let Some(Some(bn)) = base_idx.get(node.tree_hash.as_str()) {
         if node_exact_base_match(bn, node) {
             let idx = ordered.len() as u32;
             ordered.push(DeltaNode::BaseRef(node.tree_hash.as_str()));
@@ -152,7 +160,7 @@ pub(crate) fn encode_tree_v3_delta(
     slices: &BlkSliceMap,
     ext: &mut FastExtLookup<'_>,
 ) -> RafsResult<()> {
-    let mut base_idx: AHashMap<&str, &Arc<FsNode>> = AHashMap::new();
+    let mut base_idx: AHashMap<&str, Option<&Arc<FsNode>>> = AHashMap::new();
     index_base_nodes(&base_tree.root, &mut base_idx);
     let mut seen = AHashMap::new();
     let mut ordered = Vec::new();
@@ -246,12 +254,21 @@ pub(crate) fn decode_tree_v3(
     pos: &mut usize,
     base_root: &Arc<FsNode>,
 ) -> RafsResult<FsTree> {
+    Ok(decode_tree_v3_with_inline(buf, pos, base_root)?.0)
+}
+
+pub(crate) fn decode_tree_v3_with_inline(
+    buf: &[u8],
+    pos: &mut usize,
+    base_root: &Arc<FsNode>,
+) -> RafsResult<(FsTree, AHashSet<*const FsNode>)> {
     let mut base_by_hash: AHashMap<String, Arc<FsNode>> = AHashMap::new();
     collect_base_owned_index(base_root, &mut base_by_hash);
     let next_inode_id = read_u64(buf, pos)?;
     let root_idx = read_u32(buf, pos)? as usize;
     let count = read_u32(buf, pos)? as usize;
     let mut nodes: Vec<Arc<FsNode>> = Vec::with_capacity(count);
+    let mut inline_ptrs: AHashSet<*const FsNode> = AHashSet::new();
     for _ in 0..count {
         match read_u8(buf, pos)? {
             1 => {
@@ -307,10 +324,12 @@ pub(crate) fn decode_tree_v3(
                     2 => NodeKind::Symlink { target: read_string(buf, pos)? },
                     x => return Err(RafsError::Corruption(format!("unknown delta3 node kind {x}"))),
                 };
-                nodes.push(Arc::new(FsNode {
+                let arc = Arc::new(FsNode {
                     inode_id, mode, uid, gid, ctime_ms, mtime_ms, nlink, xattrs, kind, tree_hash,
                     chunk_hashes: ChunkHashCache::default(), dir_acc: DirAccCache::default(),
-                }));
+                });
+                inline_ptrs.insert(Arc::as_ptr(&arc));
+                nodes.push(arc);
             }
             x => return Err(RafsError::Corruption(format!("unknown delta3 entry tag {x}"))),
         }
@@ -318,5 +337,5 @@ pub(crate) fn decode_tree_v3(
     let root = nodes
         .get(root_idx)
         .ok_or_else(|| RafsError::Corruption("delta3 root_idx out of bounds".into()))?;
-    Ok(FsTree { root: Arc::clone(root), next_inode_id })
+    Ok((FsTree { root: Arc::clone(root), next_inode_id }, inline_ptrs))
 }

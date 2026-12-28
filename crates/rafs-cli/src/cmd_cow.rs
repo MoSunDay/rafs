@@ -7,11 +7,11 @@ use rafs_core::{
 use rafs_engine::{
     try_fast_create_checkpoint, try_fast_create_snapshot, try_fast_delete_branch,
     try_fast_fork_branch, try_fast_fork_branch_batch, try_fast_reset_branch,
-    try_fast_apply_retention, try_fast_delete_snapshot, try_fast_merge_branches, try_fast_promote_branch, try_fast_set_snapshot_pin,
+    try_fast_apply_retention_v2, try_fast_delete_snapshot, try_fast_merge_branches, try_fast_promote_branch, try_fast_set_snapshot_pin,
     apply_retention, changed_since_checkpoint_fast, create_snapshot, create_step_checkpoint,
     delete_branch, delete_snapshot, diff_refs_fast, filter_audit_events, fork_branch,
     fork_branch_batch, inspect_branch_fast, inspect_snapshot_fast, merge_branches, open_volume_handle,
-    open_volume_summary_readonly,
+    open_volume_summary_meta_readonly,
     promote_branch, reset_branch,
     restore_step_checkpoint, rollback_branch_to_snapshot, set_snapshot_pin, AuditFilter,
     BranchForkOpts, CheckpointRequest, SnapshotCreateOpts, VolumeInner,
@@ -21,13 +21,13 @@ use std::path::Path;
 pub fn run_snapshot(volume: &Path, action: SnapshotCmd, as_json: bool) -> RafsResult<()> {
     match action {
         SnapshotCmd::List => {
-            let sum = open_volume_summary_readonly(volume)?;
+            let sum = open_volume_summary_meta_readonly(volume)?;
             let mut out: Vec<SnapshotMeta> = sum.snapshots.into_values().collect();
             out.sort_by_key(|m| m.snapshot_seq);
             emit_output(&out, as_json)
         }
         SnapshotCmd::At { ts_ms, seq } => {
-            let sum = open_volume_summary_readonly(volume)?;
+            let sum = open_volume_summary_meta_readonly(volume)?;
             let meta = match (ts_ms, seq) {
                 (Some(t), _) => {
                     let mut cands: Vec<SnapshotMeta> = sum
@@ -114,7 +114,7 @@ pub fn run_snapshot(volume: &Path, action: SnapshotCmd, as_json: bool) -> RafsRe
                 keep_last_n: keep_last,
                 max_age_secs,
             };
-            if let Some(rep) = try_fast_apply_retention(volume, &policy, None)? {
+            if let Some(rep) = try_fast_apply_retention_v2(volume, &policy, None)? {
                 return emit_output(&rep, as_json);
             }
             let (vol, _) = open_volume_handle(volume)?;
@@ -131,7 +131,7 @@ pub fn run_snapshot(volume: &Path, action: SnapshotCmd, as_json: bool) -> RafsRe
 pub fn run_branch(volume: &Path, action: BranchCmd, as_json: bool) -> RafsResult<()> {
     match action {
         BranchCmd::List => {
-            let sum = open_volume_summary_readonly(volume)?;
+            let sum = open_volume_summary_meta_readonly(volume)?;
             let list: Vec<BranchMeta> = sum.branches.into_values().collect();
             emit_output(&list, as_json)
         }
@@ -284,7 +284,7 @@ pub fn run_rollback(
 pub fn run_checkpoint(volume: &Path, action: CheckpointCmd, as_json: bool) -> RafsResult<()> {
     match action {
         CheckpointCmd::List { branch, agent, task } => {
-            let sum = open_volume_summary_readonly(volume)?;
+            let sum = open_volume_summary_meta_readonly(volume)?;
             let list: Vec<CheckpointMeta> = sum
                 .checkpoints
                 .into_iter()
@@ -339,7 +339,7 @@ pub fn run_log(
     limit: usize,
     as_json: bool,
 ) -> RafsResult<()> {
-    let sum = open_volume_summary_readonly(volume)?;
+    let sum = open_volume_summary_meta_readonly(volume)?;
     let events = filter_audit_events(
         &sum.audit_log,
         &AuditFilter {

@@ -207,6 +207,59 @@ rafs --volume /tmp/ai.rafs --json fsck
 - 跨引用 64 MiB `copy_file_range` 新增物理 extents 严格为 **0**，持久化 40 次 64/32 MiB 操作 WAL 溢出 **0 次**；原生 `fallocate(PUNCH_HOLE | KEEP_SIZE)` `10× 32 MiB` `--fast-fuse` **58.82 ms**、持久化 + `kill -9` 崩溃重放 **65.80 ms**（`fsck ok=true`）；非空 WAL（63 帧）冷 CLI `stats` / `guard list` 仅 **2.77 / 3.02 ms**。
 - 同步回归 `bench_round7.py`、`bench_round6.py`、`bench_round5.py`、`bench_round4.py`、`bench_round3.py` 与 `bench_multi_agent.py` 全部 6 轮历史基准零退化且多项指标再创新高（Round-7 `--fast-fuse` 10× 跨引用 64 MiB `copy_file_range` **3.99 ms / 313.05x vs R6**、10× 同分支 **3.01 ms / 118.13x**、20× 64 MiB `truncate -> 0` **7.62 ms / 20.92x**；Round-4 `branch delete` 释放 8k extents **4.42 ms / 110.48x**、`--fast-fuse 16 MiB` 顺序写 **16.88 ms / 948.1 MiB/s**；Round-3 默认持久化 FUSE3 64T **11,065.2 ops/s / 11.92x**、`rollback` **46.66 ms / 6.18x**；Round-2 32-Agent `fork-batch` **3.67 ms / 409.5x vs R1 / 652.7x vs cp -a**、FUSE Quota `pwrite` **31,418.7 ops/s / 87.79x**），全部实测卷 `fsck ok=true`。
 
+### Round-13 真机实测（9 组 15 处深层缺陷清零、脏 WAL 摘要/回收/嵌套 Overlay 16x–87x 提效与 SIGKILL/位腐韧性 E2E）
+
+运行 `python3 scripts/bench_round13.py --iters 5` 的 Round-13 真机实测（`node03`，`65k-ext` 256 MiB 唯一块 `weights.bin` + 200 JSON 卷对比 Round-12 实机基线；同步完成 **`R13-BUG-01`—`R13-BUG-09`** 共 9 组 15 处深层缺陷清零与回归锁死，涵盖 FUSE3 6 处游离已打开 fd 绕过 `degraded_ro` 只读降级门禁、可写分支 `opendir` 误设 `FOPEN_CACHE_DIR|FOPEN_KEEP_CACHE`、`create` 目录+护栏返回 `EISDIR`、游离 fd `mtime_ms` 推进与 `fallocate` 负参数 `EINVAL`；引擎层 `fast_import_dir` 祖先段护栏/符号链父目录与 inode 配额/0 字节 inode 复用、`fast_wal_cli` `RollbackBranch`/`CloneFile` 过期 `live_extents`、`summary_wal` 负 `refcount_deltas`、**`tree_reader` 硬链 `SetNodeMeta`/`ApplyNode`/`Hardlink` 兄弟路径静默丢块损坏**、`tree_reader` 全 8 变体与 `own_extents_delta` 状态同步，以及 Live `SIGKILL` E2E 实战揪出的**重大静默 WAL 数据丢失缺陷 `R13-BUG-09`**：同 WAL epoch 槽位合法复用误触发 `bad_tail_detected` 截断后续已提交帧）：
+
+| Round-13 基准场景（`65k-ext` 256 MiB 唯一块 + 200 JSON，`iters=5` 中位数） | Round-12 基线 | Round-13 实测 | 提升倍数 |
+| --- | ---: | ---: | ---: |
+| 65k-ext 脏 Overlay `rafs snapshot retention`（删除脏快照，零解码 + 精确 `GcReclaimStats`） | 259.34 ms | **2.98 ms** | **86.93x** |
+| 65k-ext 嵌套脏子分支 `rafs lease reap`（`ag_child` 继承精确 `own_extents`） | 306.74 ms | **4.76 ms** | **64.41x** |
+| 65k-ext `--max-bytes` 独占配额分支 `rafs import-dir`（5 小文件，原子配额校验） | 235.00 ms | **5.54 ms** | **42.46x** |
+| 65k-ext 脏 WAL `rafs stats`（RBIN3 排序 Extent 定点二分 + `FreeSlotIndex` 增量追踪） | 69.05 ms | **2.08 ms** | **33.15x** |
+| 65k-ext 脏 WAL `rafs snapshot list`（Tag 1–12 零解码元数据投影） | 80.37 ms | **2.45 ms** | **32.75x** |
+| 65k-ext 脏 WAL `rafs checkpoint list`（零解码元数据投影） | 66.20 ms | **2.03 ms** | **32.67x** |
+| 65k-ext 脏 WAL `rafs branch list`（零解码元数据投影） | 70.00 ms | **2.29 ms** | **30.56x** |
+| 65k-ext 脏 WAL `rafs snapshot at --seq 1`（零解码元数据投影） | 68.46 ms | **2.28 ms** | **29.99x** |
+| 65k-ext 脏 WAL `rafs guard list`（零解码元数据投影） | 70.00 ms | **2.40 ms** | **29.18x** |
+| 65k-ext 脏 WAL `rafs log`（零解码元数据投影） | 70.95 ms | **2.47 ms** | **28.68x** |
+| 65k-ext 脏 Overlay `rafs snapshot inspect`（`s_ag1_dirty`） | 91.41 ms | **3.78 ms** | **24.21x** |
+| 65k-ext 嵌套脏子分支 `rafs snapshot inspect`（`s_c`） | 79.52 ms | **3.74 ms** | **21.24x** |
+| 65k-ext 嵌套脏子分支 `rafs quota show`（`ag_child`） | 76.76 ms | **3.75 ms** | **20.49x** |
+| 65k-ext 去重命中写后 `rafs quota show`（`ag_a`，鸽巢定理 #2） | 76.69 ms | **3.76 ms** | **20.42x** |
+| 65k-ext 去重命中写后 `rafs branch inspect`（`ag_a`，鸽巢定理 #2） | 81.13 ms | **4.11 ms** | **19.76x** |
+| 65k-ext 嵌套脏子分支 `rafs branch inspect`（`ag_child`） | 71.47 ms | **3.73 ms** | **19.15x** |
+| 65k-ext 嵌套脏子分支 `--max-bytes` `rafs write`（miss + `data=ordered` 双刷盘） | 80.00 ms | **4.96 ms** | **16.13x** |
+
+- 全栈 E2E 补齐：`crates/rafs-cli/tests/cli_e2e_advanced.rs` 覆盖 `--wal-mb 1` 55+ 次操作多代 75% WAL→RBIN3 滚转压缩、两层嵌套脏 overlay 链（含配额 `import-dir` / 脏 `retention` / 脏 `reap` / `--force` 强制物化）与硬链 `tag set` + 兄弟读取；`crates/rafs-fuse/tests/live_fuse_resilience_e2e.rs` 在真实 Linux `/dev/fuse` 验证 `rafs mount` `SIGKILL` 崩溃 WAL 零丢失恢复与重挂、真实位腐 → FUSE `EIO` → `run_scrub` 锁存 `DegradedReadOnly` → 游离 fd 全返 `EROFS`、跨分支 `rename`/`link` `EXDEV` 及稀疏打洞 `export-dir`/`import-dir` 闭环。
+- 全量回归：`cargo test --workspace` 全工作区 100% PASS（0 警告、0 残留挂载）；全部 **11/11** 历史基准（`bench_round12.py` 至 `bench_round3.py` 及 `bench_multi_agent.py`）100% PASS 零退化；65k-ext 实测卷 `rafs fsck ok=true`（245.63 ms）。
+
+### Round-12 真机实测（12 项缺陷清零、零全表解码 `RAFSDELTA3 import` / `import-dir` / 脏 WAL 全控制面 / 配额写 / 脏 Overlay 回收，以及 27 子命令 + 实机 FUSE3 全栈 E2E）
+
+运行 `python3 scripts/bench_round12.py` 的 Round-12 真机实测（`65k-ext` 256 MiB 唯一块 `weights.bin` + 200 JSON 卷对比 Round-11 基线，同步完成 `R12-BUG-01`—`R12-BUG-12` 全部 12 项 FUSE3 / 引擎 / 存储缺陷修复与回归锁死，涵盖 FUSE3 `O_CREAT|O_TRUNC` 清除 `FOPEN_KEEP_CACHE`、游离未链接文件 `/proc/self/fd/N` 重开、MultiBranch `/main` `..` 父 inode 与 `access` 非法掩码校验、`apply_refcount_deltas` 释放槽位回收到 `free_index`、快写 `data=ordered` 落盘屏障与预检 WAL 容量、批量 `lease reap` 全帧预编码原子容量校验、`fast_wal_cli` `live_extents` 失效、不存在分支先于护栏返回 `NotFound`、`tree_reader` `RollbackBranch` 同步 `overlay_base_snap`、`fast_export_wire` 同 `tree_hash` 不同 `inode_id` 防错链、`state.rs` `ImportDelta3`/`ImportDirBatch` WAL 并行 CRC32C 校验，以及 `persist_degraded_ro` 保留磁盘检查点 `commit_seq` 防未检查点 WAL 无法抢救）：
+
+| Round-12 基准场景 (65k-ext 256 MiB 唯一块 + 200 JSON) | Round-11 基线 | Round-12 实测 | 提升倍数 |
+| --- | ---: | ---: | ---: |
+| 65k-ext 脏 overlay `rafs lease reap`（1 个过期脏分支，单批合并写 + 精确 `GcReclaimStats`） | 306.74 ms | **4.27 ms** | **71.84x** |
+| 65k-ext `rafs import`（`RAFSDELTA3 --as-branch`，`RWAL2` Tag 11 零全表解码） | 298.99 ms | **5.92 ms** | **50.51x** |
+| 65k-ext `rafs import`（`RAFSDELTA3` snapshot，`RWAL2` Tag 11） | 258.03 ms | **5.13 ms** | **50.30x** |
+| 65k-ext post-WAL `rafs snapshot inspect`（`base` 精确增减界追踪，零树解码） | 89.01 ms | **2.18 ms** | **40.83x** |
+| 65k-ext `rafs import-dir`（5 小文件导入 `/added`，`RWAL2` Tag 12 批量写入） | 233.63 ms | **7.23 ms** | **32.31x** |
+| 65k-ext 脏 WAL `rafs branch inspect`（`Arc::ptr_eq` 增量 diff + 精确下界计数） | 101.51 ms | **3.98 ms** | **25.51x** |
+| 65k-ext 脏 WAL `rafs quota show`（`Arc::ptr_eq` 增量 diff） | 87.72 ms | **3.69 ms** | **23.77x** |
+| 65k-ext 脏 WAL `rafs branch delete`（零拷贝跳过大块数组 + 64 KiB 预读 WAL） | 104.54 ms | **4.99 ms** | **20.95x** |
+| 65k-ext `--max-bytes` 配额分支 `rafs write`（4 KiB dedup-hit，0 独占配额计费） | 79.43 ms | **4.02 ms** | **19.76x** |
+| 65k-ext 脏 WAL `rafs branch reset` | 98.26 ms | **5.18 ms** | **18.97x** |
+| 65k-ext post-WAL-merge `rafs clone`（`tree_reader` Merge 保留惰性块切片） | 115.75 ms | **6.43 ms** | **18.00x** |
+| 65k-ext 脏 WAL `rafs snapshot create` | 102.40 ms | **5.76 ms** | **17.78x** |
+| 65k-ext 脏 WAL `rafs checkpoint create` | 94.91 ms | **5.48 ms** | **17.32x** |
+| 65k-ext `--max-bytes` 配额分支 `rafs write`（miss + `R12-BUG-05` `data=ordered` 双屏障） | 79.43 ms | **4.99 ms** | **15.92x** |
+| 65k-ext 脏 WAL `rafs branch fork-batch`（8x，单次合并写 WAL 帧） | 96.40 ms | **6.08 ms** | **15.86x** |
+| 65k-ext 脏 WAL `rafs branch fork`（单次合并写 WAL 帧） | 80.64 ms | **5.29 ms** | **15.24x** |
+
+- **全栈 E2E 补齐**：新增 `crates/rafs-cli/tests/cli_e2e_lifecycle.rs`、`crates/rafs-cli/tests/cli_e2e_resilience.rs` 与 `crates/rafs-fuse/tests/live_fuse_e2e.rs`，进程级 100% 覆盖全部 **27 个 CLI 子命令**（含真实 `rafs mount` MultiBranch / SingleBranch `--fast-fuse`、8-Agent 并发 POSIX 混合操作、实盘 bitrot `scrub`/`DegradedReadOnly`/`fsck`/`salvage` 含未检查点 WAL 抢救、torn WAL 只读 `fsck` 与 epoch `P+1` 自愈、多跳增量传输篡改/断链拒绝）。
+- **全 10 轮历史基准零退化**：顺序运行 `bench_round11.py`—`bench_round3.py` 及 `bench_multi_agent.py` 全部 **10/10 PASS（0 失败）**，全量基准卷 `rafs fsck ok=true`。
+
 ### Round-11 真机实测（零解码 `Retention` / 分支到分支 `Fork`、活跃 WAL 全控制面投影、`RBIN3` 落盘排序 Dedup 索引写与 `RAFSDELTA3` Merkle 剪枝增量导出）
 
 运行 `python3 scripts/bench_round11.py` 的 Round-11 真机实测（`65k-ext` 256 MiB 唯一块 `weights.bin` + 200 JSON 卷对比 Round-10 基线，同步完成 `R11-BUG-01`—`R11-BUG-08` 全部 8 项 FUSE3 / 引擎 / 存储 / 救援 / 快路径缺陷修复与回归锁死，涵盖 FUSE3 可写目录 `access(W_OK)` 修复与游离 inode `access`、`FUSE_DESTROY`/`stop_fuse_mount` 卸载 `--fast-fuse` 落盘屏障与非 root `hdr.uid`/`hdr.gid` 属主保留、`scrub_salvage` 按偏移排序/EOF 非对齐读界修复与权限恢复、`append_wal_mutation` 非持久写屏障、`truncate_io` 异常分支 `abort_delta_tracking`、`fast_wal_cli` `RollbackBranch` 悬空 overlay 修复、`fast_wal_r10` `safety_name` 碰撞检测及 `fast_read_tag`/`tree_reader` 全量 delta 追踪与 `RenamePath`/`Hardlink`/`CloneFile` 惰性块切片同步）：

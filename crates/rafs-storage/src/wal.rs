@@ -118,20 +118,26 @@ pub fn append_wal_record_raw(
 }
 
 pub fn scan_wal_records(file: &File, sb: &Superblock) -> RafsResult<WalScanResult> {
+    const SCAN_WIN: usize = 64 * 1024;
     let wal_end = sb.wal_region_offset + sb.wal_region_size;
     let mut cursor = sb.wal_region_offset;
     let mut expected_seq = sb.commit_seq.saturating_add(1);
     let mut records = Vec::new();
+    let mut win: Vec<u8> = Vec::new();
+    let mut win_base: u64 = 0;
 
     while cursor + WAL_HEADER_SIZE as u64 <= wal_end {
-        let mut magic_probe = [0u8; 4];
-        read_exact_at(file, cursor, &mut magic_probe)?;
-        if magic_probe == [0u8; 4] {
+        if cursor < win_base || cursor + WAL_HEADER_SIZE as u64 > win_base + win.len() as u64 {
+            let to_read = (wal_end - cursor).min(SCAN_WIN as u64) as usize;
+            win.resize(to_read, 0);
+            read_exact_at(file, cursor, &mut win)?;
+            win_base = cursor;
+        }
+        let rel = (cursor - win_base) as usize;
+        if win[rel..rel + 4] == [0u8; 4] {
             break;
         }
-        let mut hdr_buf = [0u8; WAL_HEADER_SIZE];
-        read_exact_at(file, cursor, &mut hdr_buf)?;
-        let hdr = match decode_wal_header(&hdr_buf) {
+        let hdr = match decode_wal_header(win[rel..rel + WAL_HEADER_SIZE].try_into().unwrap()) {
             Ok(h) => h,
             Err(e) => {
                 return Ok(WalScanResult {
@@ -156,15 +162,27 @@ pub fn scan_wal_records(file: &File, sb: &Superblock) -> RafsResult<WalScanResul
                 bad_tail_reason: Some("wal frame exceeds wal region".into()),
             });
         }
-        let mut payload = vec![0u8; hdr.payload_len as usize];
-        read_exact_at(file, cursor + WAL_HEADER_SIZE as u64, &mut payload)?;
-        let mut trailer_buf = [0u8; WAL_TRAILER_SIZE];
-        read_exact_at(
-            file,
-            cursor + WAL_HEADER_SIZE as u64 + hdr.payload_len as u64,
-            &mut trailer_buf,
-        )?;
-        let trailer = u32::from_le_bytes(trailer_buf);
+        let (payload, trailer) = if cursor + frame_size <= win_base + win.len() as u64 {
+            let p_start = rel + WAL_HEADER_SIZE;
+            let p_end = p_start + hdr.payload_len as usize;
+            let tr = u32::from_le_bytes(win[p_end..p_end + WAL_TRAILER_SIZE].try_into().unwrap());
+            (win[p_start..p_end].to_vec(), tr)
+        } else if frame_size <= SCAN_WIN as u64 {
+            let to_read = (wal_end - cursor).min(SCAN_WIN as u64) as usize;
+            win.resize(to_read, 0);
+            read_exact_at(file, cursor, &mut win)?;
+            win_base = cursor;
+            let p_start = WAL_HEADER_SIZE;
+            let p_end = p_start + hdr.payload_len as usize;
+            let tr = u32::from_le_bytes(win[p_end..p_end + WAL_TRAILER_SIZE].try_into().unwrap());
+            (win[p_start..p_end].to_vec(), tr)
+        } else {
+            let mut body = vec![0u8; hdr.payload_len as usize + WAL_TRAILER_SIZE];
+            read_exact_at(file, cursor + WAL_HEADER_SIZE as u64, &mut body)?;
+            let tr = u32::from_le_bytes(body[hdr.payload_len as usize..].try_into().unwrap());
+            body.truncate(hdr.payload_len as usize);
+            (body, tr)
+        };
         let actual_crc = compute_crc32c(&payload);
         if trailer != WAL_COMMIT_TRAILER
             || actual_crc != hdr.payload_crc32c

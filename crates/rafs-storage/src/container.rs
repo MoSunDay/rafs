@@ -228,10 +228,19 @@ pub fn create_container(path: &Path, wal_region_size: u64) -> RafsResult<Storage
 }
 
 pub fn persist_degraded_ro(store: &mut StorageState) -> RafsResult<()> {
+    // R12-BUG-12: Preserve on-disk checkpoint commit_seq/next_write_offset so uncheckpointed
+    // WAL frames remain replayable for fsck/salvage after latching degraded_ro.
+    let mut slot_a = [0u8; BLOCK_SIZE];
+    let mut slot_b = [0u8; BLOCK_SIZE];
+    read_exact_at(&store.file, SUPERBLOCK_A_OFFSET, &mut slot_a)?;
+    read_exact_at(&store.file, SUPERBLOCK_B_OFFSET, &mut slot_b)?;
+    let (mut disk_sb, active) = rafs_core::select_latest_superblock(&slot_a, &slot_b)?;
+    disk_sb.degraded_ro = true;
+    disk_sb.generation = disk_sb.generation.max(store.superblock.generation).saturating_add(1);
+    let next_slot = 1 - active;
+    write_superblock_slot(&store.file, next_slot, &disk_sb)?;
     store.superblock.degraded_ro = true;
-    store.superblock.generation = store.superblock.generation.saturating_add(1);
-    let next_slot = 1 - store.active_slot;
-    write_superblock_slot(&store.file, next_slot, &store.superblock)?;
+    store.superblock.generation = disk_sb.generation;
     store.active_slot = next_slot;
     Ok(())
 }

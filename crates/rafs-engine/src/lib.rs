@@ -29,17 +29,26 @@ pub mod fast_read_tag;
 pub mod dedup_index_disk;
 pub mod fast_export;
 pub mod fast_export_wire;
+pub mod fast_import;
+pub mod fast_import_dir;
 pub mod fast_retention;
+mod fast_retention_dirty;
 pub mod fast_write_dedup;
 pub mod fast_wal_cli;
+mod fast_wal_dirty;
 pub mod fast_wal_lease_snap;
 pub mod fast_wal_r10;
 pub mod fast_inspect_write;
+mod fast_quota_inspect;
+mod fast_snap_inspect;
+mod fast_reap_dirty;
 pub mod ref_metrics;
 pub mod fast_wal_policy;
+mod fast_summary_dirty;
 mod summary_wal;
 pub mod truncate_io;
 mod wal_replay_r8;
+mod wal_replay_r12;
 pub mod transfer;
 mod transfer_v2;
 mod transfer_wire;
@@ -66,6 +75,7 @@ pub use posix_ops::{
 };
 pub use reflink::{clone_file_cow, clone_range_cow, ReflinkStats};
 pub use fast_retention::try_fast_apply_retention;
+pub use fast_retention_dirty::try_fast_apply_retention_v2;
 pub use retention_gc::{apply_retention, run_gc, RetentionReport};
 pub use rollback::{rollback_branch_to_snapshot, rollback_volume_offline, RollbackReport};
 pub use snapshot::{
@@ -73,9 +83,12 @@ pub use snapshot::{
     readdir_snapshot, set_snapshot_pin, snapshot_at_seq, snapshot_at_time, stat_snapshot_path,
     SnapshotCreateOpts, SnapshotInspect,
 };
+pub use fast_import::{import_stream_fast, try_fast_import_stream_v3};
+pub use fast_import_dir::{import_host_dir_fast, try_fast_import_host_dir};
 pub use fast_read_tag::{get_tags_fast, read_file_fast, try_fast_set_tag};
 pub use fast_wal_cli::{try_fast_create_checkpoint, try_fast_create_snapshot, try_fast_fork_branch};
 pub use fast_wal_r10::{try_fast_clone_file, try_fast_merge_branches, try_fast_promote_branch};
+pub use fast_reap_dirty::try_fast_reap_expired_branches_v2;
 pub use fast_write_dedup::try_fast_write_file_v2;
 pub use fast_inspect_write::{compute_branch_usage_fast, inspect_branch_fast, inspect_snapshot_fast, try_fast_reap_expired_branches, try_fast_write_file};
 pub use fast_wal_lease_snap::{
@@ -88,7 +101,7 @@ pub use fast_wal_policy::{
 };
 pub use hardlink_sync::vol_find_hardlink_sibling;
 pub use punch_hole::{punch_hole_cow_in_place, vol_punch_hole};
-pub use summary_wal::open_volume_summary_readonly;
+pub use summary_wal::{open_volume_summary_meta_readonly, open_volume_summary_readonly};
 pub use tree_reader::{changed_since_checkpoint_fast, diff_refs_fast, open_volume_trees_readonly};
 pub use state::{
     active_ancestor_snapshot_seqs, append_wal_mutation,
