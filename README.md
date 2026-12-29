@@ -207,6 +207,29 @@ rafs --volume /tmp/ai.rafs --json fsck
 - 跨引用 64 MiB `copy_file_range` 新增物理 extents 严格为 **0**，持久化 40 次 64/32 MiB 操作 WAL 溢出 **0 次**；原生 `fallocate(PUNCH_HOLE | KEEP_SIZE)` `10× 32 MiB` `--fast-fuse` **58.82 ms**、持久化 + `kill -9` 崩溃重放 **65.80 ms**（`fsck ok=true`）；非空 WAL（63 帧）冷 CLI `stats` / `guard list` 仅 **2.77 / 3.02 ms**。
 - 同步回归 `bench_round7.py`、`bench_round6.py`、`bench_round5.py`、`bench_round4.py`、`bench_round3.py` 与 `bench_multi_agent.py` 全部 6 轮历史基准零退化且多项指标再创新高（Round-7 `--fast-fuse` 10× 跨引用 64 MiB `copy_file_range` **3.99 ms / 313.05x vs R6**、10× 同分支 **3.01 ms / 118.13x**、20× 64 MiB `truncate -> 0` **7.62 ms / 20.92x**；Round-4 `branch delete` 释放 8k extents **4.42 ms / 110.48x**、`--fast-fuse 16 MiB` 顺序写 **16.88 ms / 948.1 MiB/s**；Round-3 默认持久化 FUSE3 64T **11,065.2 ops/s / 11.92x**、`rollback` **46.66 ms / 6.18x**；Round-2 32-Agent `fork-batch` **3.67 ms / 409.5x vs R1 / 652.7x vs cp -a**、FUSE Quota `pwrite` **31,418.7 ops/s / 87.79x**），全部实测卷 `fsck ok=true`。
 
+### Round-19 真机实测（11 项深层 FUSE3/引擎缺陷清零含 3 项 P0、Ov→Ov Tag 2 极速导入、Post-Clone FULL Retention、Promote/2nd-Merge 安全快照删除、压实跨切片 Tag 2 导出与 `--no-dedup` 零水合 Diff 7.8x–130.7x 提效与全栈 E2E 补齐）
+
+运行 `python3 scripts/bench_round19.py` 的 Round-19 真机实测（`65k-ext` 256 MiB 唯一块 `weights.bin` + 20 JSON 卷、真实 0-WAL 全压实对比 Round-18 基线，同步完成 `R19-BUG-01`—`R19-BUG-11` 全部 11 项深层缺陷修复与回归锁死，涵盖 FUSE3 `readdir`/`readdirplus` 非目录与游离 inode `ENOTDIR`/`ENOENT` 前置校验、`open` 未知 inode `O_DIRECTORY` 返回 `ENOENT` / 快照目录写打开返回 `EISDIR` / `create` `O_DIRECTORY` 校验、`link` 快照→分支返回 `EXDEV`、**P0** `tree_reader` 硬链接 sibling unlink 提前移除惰性块切片致静默读零根治、**P0** `merge` 替换/删除目录时外部硬链接 `nlink` 递归重算、`vol_import_host_dir` 目录前置校验与符号链接覆写配额回补、快/慢双路径空或含 NUL `tag` key 校验、**P0** `summary_wal::flush_snap_cache_refs` WAL 快照缓存 ABA 指针复用导致引用计数错乱与 live extent 误删根治、`fast_clone_reset` 漏报 `replayed_wal_frames` 修复、`snapshot::inspect_snapshot`/`ref_metrics` 叠加快照克隆基块误计 `exclusive_bytes` 修复、`fast_retention_tree` 补齐快照叠基保护对齐 `active_ancestor_snapshot_seqs` 以及 `fast_full_snap` 大文件克隆覆写 `unique_extents` 修复与 `has_free_slots_delta` 精确追踪）：
+
+| Round-19 基准场景 (65k-ext 256 MiB 唯一块 + 20 JSON，5 次中位数，真 0-WAL 压实) | Round-18 基线 | Round-19 实测 | 提升倍数 |
+| --- | ---: | ---: | ---: |
+| `E4` `rafs import` Ov→Ov Tag 2 snapshot（65k ext 零水合归并） | 615.66 ms | **4.71 ms** | **130.7x** |
+| `HOP2` 2-hop Ov→Ov 覆写 blk 0 + 删除中间快照 `s_c`/`s_ov` | 539.03 ms | **5.12 ms** | **105.3x** |
+| `ND` `--no-dedup` Ov→Ov Tag 2 导入（65k ext） | 539.03 ms | **5.35 ms** | **100.7x** |
+| `E3` `rafs import` Ov→Ov Tag 2 `--as-branch`（65k ext 零水合归并） | 539.03 ms | **5.56 ms** | **97.0x** |
+| `P2a` post-clone+merge `retention` 删安全快照 | 351.40 ms | **4.29 ms** | **81.9x** |
+| `P2b` post-clone+merge `retention` 删 WAL FULL `s_m2` | 356.91 ms | **5.35 ms** | **66.7x** |
+| `B7` post-main-clone `retention` 删 WAL FULL `s_mc` | 255.60 ms | **5.63 ms** | **45.4x** |
+| `P3b` post-promote 删安全快照 → `inspect main` / `inspect s_base` / `quota main` | 161.10 / 161.10 / 130.99 ms | **4.03 / 4.38 / 3.99 ms** | **40.0x / 36.8x / 32.8x** |
+| `P8b` post-main-clone 真 0-WAL 压实后跨切片 Tag 2 导出（`495 B`） | 242.63 ms | **6.56 ms** | **37.0x** |
+| `P4b` 2nd-merge 删双安全快照 → `inspect main` / `quota main` | 145.87 / 130.99 ms | **4.43 / 4.09 ms** | **32.9x / 32.0x** |
+| `A7` / `A7b` `--no-dedup` 256M 零水合 `diff` / `checkpoint changed-since` | 95.40 ms | **3.19 / 3.23 ms** | **29.9x / 29.5x** |
+| `C1` 真 0-WAL 压实后 256M `pwrite` 跨切片 Tag 2 导出（**`4.6 KiB` vs `2.88 MB`，体积缩小 625x**） | 197.69 ms | **6.64 ms** | **29.8x** |
+| `C3` 真 0-WAL 压实后 `--no-dedup` 256M 跨切片 `diff` | 95.40 ms | **5.20 ms** | **18.3x** |
+| `C2` 真 0-WAL 压实后 256M `pwrite` 跨切片 `diff` | 43.16 ms | **5.52 ms** | **7.8x** |
+
+- **全栈 5 套新增 Round-19 测试与 18/18 全历史基准零退化**：新增 `r19_fuse_bugfixes.rs`、`r19_bugfix_regressions.rs`、`r19_fast_paths.rs`、`cli_e2e_r19.rs` 与真实 `/dev/fuse` `live_fuse_r19_e2e.rs`（`ZERO_LINGERING_FUSE_MOUNTS`），全工作区 **72 suites / 263 tests 100% PASS（0 warning）**；18 项 Round-19 实测中位数提升 **36.9x**（最高 **130.7x**），全部 **18/18** `scripts/bench_*.py`（均 AST `0 class`）真机实测 100% PASS（Round-18 26/26 中位数 **32.9x / 最低 11.0x**，Round-16 20/20 中位数 **21.2x / 最低 17.4x**），全部实测卷与真 0-WAL 压实 ground-truth 字节级对拍 + `rafs fsck ok=true`。
+
 ### Round-18 真机实测（7 项深层 FUSE3/引擎缺陷清零、256 MiB 大文件 Clone 零水合追踪、Merge+Del Retention、Covering-Snap Inspect、Delta3 Tag 2 全场景与零水合 Diff 12.2x–144.7x 提效与全栈 E2E 补齐）
 
 运行 `python3 scripts/bench_round18.py --iters 5` 的 Round-18 真机实测（`node03`，`65k-ext` 256 MiB 唯一块 `weights.bin` + 50 JSON 卷对比 Round-17 实机基线；同步完成 **`R18-BUG-01`—`R18-BUG-07`** 共 7 项深层缺陷清零与回归锁死：FUSE3 `handle_open`/`handle_create` 在快照与 `O_TRUNC` 前拦截符号链接返 `ELOOP`、`handle_copy_file_range` 在 `len==0` 前校验目录/符号链接/缺失节点、`handle_setattr` 拦截非法纳秒 `EINVAL` / 符号链接 `FATTR_SIZE` `EINVAL` 及护栏/降级只读下仅改 `atime` `EROFS`；引擎层 **P0 `R18-BUG-04`** 修复 `<= 64 KiB` 多块 checkpoint 文件局部写漏填未修改块 SHA 导致 Merkle/`fsck` 静默损坏、**P0 `R18-BUG-05`** 修复 `tree_reader` `WriteFileBlocks` 重放后硬链兄弟延迟切片丢更新、`R18-BUG-06` 修复 `--no-dedup` 同内容覆写 `diff` 误报，以及 `R18-BUG-07` 统一 7 处引擎文件操作对符号链接返回 `InvalidArgument` 而非 `IsADirectory`）：

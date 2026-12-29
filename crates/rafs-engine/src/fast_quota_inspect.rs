@@ -332,7 +332,13 @@ pub(crate) fn compute_dirty_overlay_metrics_for_tree(
             uniq_bytes_delta += plen as i64;
         } else if rem_c > 0 && add_c > 0 {
         } else if rem_c > 0 && add_c == 0 {
-            if base_m.file_blocks == base_m.unique_extents {
+            let held_by_added_clone = extra_blocks > 0
+                && crate::fast_clone_large::added_large_clone_holds_pre_eid(
+                    base_root, target_root, buf, blk_slices, eid,
+                );
+            if held_by_added_clone {
+                // Still present via an added large clone; unique extent count unchanged.
+            } else if base_m.file_blocks == base_m.unique_extents {
                 uniq_ext_delta -= 1;
                 uniq_bytes_delta -= plen as i64;
             } else {

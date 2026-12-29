@@ -1,4 +1,4 @@
-use crate::fuse_validate::{check_setattr_noop_write_access, reject_symlink_for_file_op, validate_copy_file_range_ref, validate_fuse_entry_name, validate_setattr_in};
+use crate::fuse_validate::{check_setattr_noop_write_access, reject_symlink_for_file_op, resolve_link_targets, validate_copy_file_range_ref, validate_create_existing_flags, validate_fuse_entry_name, validate_setattr_in};
 use crate::abi::{
     FuseAttrOut, FuseCopyFileRangeIn, FuseCreateIn, FuseEntryOut, FuseFallocateIn, FuseLinkIn, FuseMkdirIn,
     FuseMknodIn, FuseOpenOut, FuseRename2In, FuseRenameIn, FuseSetattrIn, FuseSetxattrIn,
@@ -98,12 +98,7 @@ pub fn handle_create(vol: &VolumeHandle, table: &InodeTable, parent_id: u64, uid
         }
         Err(RafsError::AlreadyExists(_)) if !is_excl => {
             let st0 = vol_stat(vol, &branch, &cp).map_err(|e| error_to_errno(&e))?;
-            if st0.kind == FileKind::Dir {
-                return Err(libc::EISDIR);
-            }
-            if st0.kind == FileKind::Symlink {
-                return Err(libc::ELOOP);
-            }
+            validate_create_existing_flags(st0.kind, req.flags)?;
             if wants_write {
                 if is_trunc {
                     vol_truncate(vol, &branch, &cp, 0, None).map_err(|e| error_to_errno(&e))?;
@@ -489,11 +484,7 @@ pub fn handle_link(vol: &VolumeHandle, table: &InodeTable, new_parent_id: u64, b
     validate_fuse_entry_name(new_name)?;
     let src_t = get_target(table, req.oldnodeid).ok_or(libc::ENOENT)?;
     let dst_p = get_target(table, new_parent_id).ok_or(libc::ENOENT)?;
-    let (br_s, src_path) = require_writable_ref(&src_t)?;
-    let (br_d, dst_parent) = require_writable_ref(&dst_p)?;
-    if br_s != br_d {
-        return Err(libc::EXDEV);
-    }
+    let (br_s, src_path, dst_parent) = resolve_link_targets(&src_t, &dst_p)?;
     let dst_path = child_path(&dst_parent, new_name);
     vol_hardlink(vol, &br_s, &src_path, &dst_path, None).map_err(|e| error_to_errno(&e))?;
     let st = vol_stat(vol, &br_s, &dst_path).map_err(|e| error_to_errno(&e))?;

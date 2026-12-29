@@ -180,8 +180,7 @@ pub(crate) fn encode_tree_v3_delta(
 ) -> RafsResult<()> {
     let mut base_idx: AHashMap<&str, Option<&Arc<FsNode>>> = AHashMap::new();
     index_base_nodes(&base_tree.root, &mut base_idx);
-    let mut base_slice_idx: AHashMap<(usize, u32), (&Arc<FsNode>, &str)> = AHashMap::new();
-    crate::fast_delta_r18::build_base_slice_hash_index_r18(&base_tree.root, &base_idx, slices, &mut base_slice_idx);
+    let base_slice_idx = crate::fast_slice_match_r19::build_base_slice_index_r19(&base_tree.root, buf, slices, Some(&base_idx));
     let mut seen = AHashMap::new();
     let mut ordered = Vec::new();
     let root_idx = collect_postorder_v3(&target_tree.root, &base_idx, &mut seen, &mut ordered);
@@ -196,6 +195,8 @@ pub(crate) fn encode_tree_v3_delta(
             }
             DeltaNode::Inline(node, children) => {
                 if crate::fast_delta_r18::try_encode_file_block_patch_r18(
+                    out, node, buf, slices, &base_slice_idx.exact, ext,
+                )? || crate::fast_slice_match_r19::try_encode_cross_slice_patch_r19(
                     out, node, buf, slices, &base_slice_idx, ext,
                 )? {
                     continue;

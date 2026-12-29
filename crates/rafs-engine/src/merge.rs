@@ -185,13 +185,12 @@ fn apply_source_entry_mut(
             let Ok(old_node) = lookup_node(cur, &entry.path) else {
                 return Ok(());
             };
-            let old_hl = (old_node.nlink > 1).then_some((old_node.inode_id, old_node.nlink));
+            let mut touched_hl = Vec::new();
+            crate::fast_bugfix_r19::collect_subtree_hardlink_inodes(&old_node, &mut touched_hl);
             drop(old_node);
             replace_node_at_mut(&mut cur.root, &comps, None, now)?;
-            if let Some((ino, nl)) = old_hl {
-                crate::posix_dir_mut::sync_inode_nlink_in_place(
-                    &mut cur.root, ino, nl.saturating_sub(1).max(1), now,
-                );
+            if !touched_hl.is_empty() {
+                crate::hardlink_sync::recalibrate_nlinks_for_inodes(&mut cur.root, &touched_hl, now);
             }
             Ok(())
         }
@@ -247,17 +246,17 @@ fn apply_source_entry_mut(
             ensure_parent_dirs_mut(cur, &comps, now)?;
             let existing = lookup_node(cur, &entry.path).ok();
             let existing_ino = existing.as_ref().map(|n| n.inode_id);
-            let old_hl = existing.as_ref().filter(|n| n.nlink > 1).map(|n| (n.inode_id, n.nlink));
+            let mut touched_hl = Vec::new();
+            if let Some(ref ex) = existing {
+                crate::fast_bugfix_r19::collect_subtree_hardlink_inodes(ex, &mut touched_hl);
+            }
             drop(existing);
             let mapped = remap_node_inode_if_needed(cur, src_node, existing_ino, used_inodes, ino_remap);
             let mapped_ino = mapped.inode_id;
             replace_node_at_mut(&mut cur.root, &comps, Some(mapped), now)?;
-            if let Some((ino, nl)) = old_hl {
-                if ino != mapped_ino {
-                    crate::posix_dir_mut::sync_inode_nlink_in_place(
-                        &mut cur.root, ino, nl.saturating_sub(1).max(1), now,
-                    );
-                }
+            touched_hl.retain(|&ino| ino != mapped_ino);
+            if !touched_hl.is_empty() {
+                crate::hardlink_sync::recalibrate_nlinks_for_inodes(&mut cur.root, &touched_hl, now);
             }
             Ok(())
         }

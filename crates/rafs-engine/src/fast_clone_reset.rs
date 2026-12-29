@@ -292,7 +292,7 @@ pub(crate) fn try_open_volume_summary_tree_dirty(
     if wal.live_count_uncertain
         || wal.rc_dec_uncertain_below_eid > 0
         || !wal.wal_removed.is_empty()
-        || (!tail.free_slots.is_empty() && !wal.wal_upserted.is_empty())
+        || wal.has_free_slots_delta
     {
         return Ok(None);
     }
@@ -369,6 +369,7 @@ pub(crate) fn try_open_volume_summary_tree_dirty(
     }
     let mut sb_out = sb.clone();
     sb_out.commit_seq = wal.last_seq;
+    report.replayed_wal_frames = wal.n_frames;
     report.final_commit_seq = wal.last_seq;
     Ok(Some(VolumeSummary {
         superblock: sb_out,

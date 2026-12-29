@@ -27,69 +27,7 @@ fn lazy_delta_map(lref: &LazyBlockRef) -> Option<&BTreeMap<u64, BlockRef>> {
     }
 }
 
-/// Indexes base tree files that carry a `LazyBlockRef` (`Slice` or `Overlay`) by `(base_sl_off, base_sl_cnt)`.
-/// Prefers `LazyBlockRef::Slice` over `Overlay` when both exist for the same base slice.
-pub(crate) fn build_base_slice_node_index<'a>(
-    node: &'a Arc<FsNode>,
-    slices: &BlkSliceMap,
-    out: &mut AHashMap<(usize, u32), &'a Arc<FsNode>>,
-) {
-    match &node.kind {
-        NodeKind::File { .. } => {
-            if let Some(lref) = slices.get(&Arc::as_ptr(node)) {
-                let key = lazy_base_key(lref);
-                let is_slice = matches!(lref, LazyBlockRef::Slice(_, _));
-                match out.get(&key) {
-                    None => { out.insert(key, node); }
-                    Some(prev) if is_slice && matches!(slices.get(&Arc::as_ptr(prev)), Some(LazyBlockRef::Overlay(_))) => {
-                        out.insert(key, node);
-                    }
-                    _ => {}
-                }
-            }
-        }
-        NodeKind::Dir { entries } => {
-            for child in entries.values() {
-                build_base_slice_node_index(child, slices, out);
-            }
-        }
-        NodeKind::Symlink { .. } => {}
-    }
-}
-
-/// Indexes unique base tree `LazyBlockRef` (`Slice` or `Overlay`) nodes by `(base_sl_off, base_sl_cnt)` -> `(node, tree_hash)`.
-pub(crate) fn build_base_slice_hash_index_r18<'a>(
-    node: &'a Arc<FsNode>,
-    base_idx: &AHashMap<&'a str, Option<&'a Arc<FsNode>>>,
-    slices: &BlkSliceMap,
-    out: &mut AHashMap<(usize, u32), (&'a Arc<FsNode>, &'a str)>,
-) {
-    match &node.kind {
-        NodeKind::File { .. } => {
-            if let Some(lref) = slices.get(&Arc::as_ptr(node)) {
-                if base_idx.contains_key(node.tree_hash.as_str()) {
-                    let key = lazy_base_key(lref);
-                    let is_slice = matches!(lref, LazyBlockRef::Slice(_, _));
-                    match out.get(&key) {
-                        None => { out.insert(key, (node, node.tree_hash.as_str())); }
-                        Some((prev, _)) if is_slice && matches!(slices.get(&Arc::as_ptr(prev)), Some(LazyBlockRef::Overlay(_))) => {
-                            out.insert(key, (node, node.tree_hash.as_str()));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-        NodeKind::Dir { entries } => {
-            for child in entries.values() {
-                build_base_slice_hash_index_r18(child, base_idx, slices, out);
-            }
-        }
-        NodeKind::Symlink { .. } => {}
-    }
-}
-
-fn check_strict_seq_slice(buf: &[u8], sl_off: usize, sl_cnt: usize) -> Option<ExtentId> {
+pub(crate) fn check_strict_seq_slice(buf: &[u8], sl_off: usize, sl_cnt: usize) -> Option<ExtentId> {
     if sl_cnt == 0 { return None; }
     let first_eid = u64::from_le_bytes(buf[sl_off + 8..sl_off + 16].try_into().unwrap());
     let mut p = sl_off + 20;
@@ -272,6 +210,19 @@ pub(crate) fn try_encode_file_block_patch_r18(
         }
     }
 
+    write_file_block_patch_wire(out, base_node_hash, node, *size, content_hash, &patched, &removed)?;
+    Ok(true)
+}
+
+pub(crate) fn write_file_block_patch_wire(
+    out: &mut Vec<u8>,
+    base_node_hash: &str,
+    node: &Arc<FsNode>,
+    size: u64,
+    content_hash: &str,
+    patched: &[(u64, u32, Hash32)],
+    removed: &[u64],
+) -> RafsResult<()> {
     out.push(DELTA3_TAG_FILE_BLOCK_PATCH);
     push_hash32(out, base_node_hash)?;
     push_hash32(out, &node.tree_hash)?;
@@ -283,23 +234,14 @@ pub(crate) fn try_encode_file_block_patch_r18(
     push_u64(out, node.mtime_ms);
     push_u32(out, node.nlink);
     push_u32(out, node.xattrs.len() as u32);
-    for (k, v) in &node.xattrs {
-        push_bytes(out, k.as_bytes());
-        push_bytes(out, v);
-    }
-    push_u64(out, *size);
+    for (k, v) in &node.xattrs { push_bytes(out, k.as_bytes()); push_bytes(out, v); }
+    push_u64(out, size);
     push_hash32(out, content_hash)?;
     push_u32(out, patched.len() as u32);
-    for (blk_idx, len, sha) in &patched {
-        push_u64(out, *blk_idx);
-        push_u32(out, *len);
-        out.extend_from_slice(sha);
-    }
+    for (blk_idx, len, sha) in patched { push_u64(out, *blk_idx); push_u32(out, *len); out.extend_from_slice(sha); }
     push_u32(out, removed.len() as u32);
-    for blk_idx in &removed {
-        push_u64(out, *blk_idx);
-    }
-    Ok(true)
+    for blk_idx in removed { push_u64(out, *blk_idx); }
+    Ok(())
 }
 
 

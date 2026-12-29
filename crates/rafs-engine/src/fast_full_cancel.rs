@@ -248,6 +248,7 @@ pub(crate) fn try_cancel_delete_full_branch_dirty(
 
 /// Merkle-pruned O(|diff|) check whether `new_root` dropped any pre-checkpoint extent (`< init_eid`)
 /// compared to `old_root`. Returns `Ok(true)` conservatively if diff exceeds `MAX_FAST_DIFF_EXTENTS`.
+#[allow(dead_code)]
 pub(crate) fn tree_diff_removes_pre_ckpt(
     old_root: &Arc<FsNode>,
     new_root: &Arc<FsNode>,
@@ -277,16 +278,9 @@ pub(crate) fn register_safety_full_snap_wal(
     old_root: Option<&Arc<FsNode>>, new_root: Option<&Arc<FsNode>>, buf: &[u8],
     slices: &BlkSliceMap, init_eid: ExtentId, post_ckpt_full_snaps: &mut AHashMap<String, OwnExtentMap>,
 ) -> RafsResult<()> {
-    if !old_is_full {
-        return Ok(());
-    }
-    let (Some(post_map), Some(oroot), Some(nroot)) = (old_tgt_post, old_root, new_root) else {
-        return Ok(());
-    };
-    if !tree_diff_removes_pre_ckpt(oroot, nroot, buf, slices, init_eid)? {
-        post_ckpt_full_snaps.insert(safety_snap_name.to_string(), post_map);
-    }
-    Ok(())
+    crate::fast_cancel_r19::register_safety_full_snap_wal_r19(
+        old_is_full, safety_snap_name, old_tgt_post, old_root, new_root, buf, slices, init_eid, post_ckpt_full_snaps,
+    )
 }
 
 /// Paired deletion cancellation for a post-ckpt FULL branch in `dedup_index_disk.rs`.
@@ -319,6 +313,7 @@ pub(crate) fn try_cancel_delete_full_branch_wal(
 
 /// Verifies every pre-checkpoint extent with a negative WAL refcount delta still has
 /// `disk_rc + delta >= 1`, guaranteeing paired immutable-snapshot deletion cannot drop it to 0.
+#[allow(dead_code)]
 pub(crate) fn pre_ckpt_decs_survive_on_disk(
     file: &File,
     sb: &Superblock,

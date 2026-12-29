@@ -53,6 +53,7 @@ pub fn vol_set_tag(
     tag_value: &str,
     agent_id: Option<String>,
 ) -> RafsResult<()> {
+    crate::fast_bugfix_r19::validate_tag_key(tag_key)?;
     let full_key = format!("{TAG_XATTR_PREFIX}{tag_key}");
     vol_set_xattr(
         handle,

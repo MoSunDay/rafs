@@ -1,5 +1,5 @@
 use crate::abi::{FuseSetattrIn, FATTR_ATIME, FATTR_MTIME};
-use crate::inode_map::NodeTarget;
+use crate::inode_map::{get_detached_node_attr, get_target, InodeTable, NodeTarget};
 use rafs_core::error_to_errno;
 use rafs_engine::{vol_check_write_access, vol_check_write_open, vol_stat, FileKind, VolumeHandle};
 
@@ -113,4 +113,96 @@ pub fn check_setattr_noop_write_access(
         vol_check_write_access(vol, branch, path).map_err(|e| error_to_errno(&e))?;
     }
     Ok(())
+}
+
+/// Validates a detached inode open (checking existence BEFORE `O_DIRECTORY` and `degraded_ro`).
+pub fn validate_detached_open(
+    vol: &VolumeHandle,
+    table: &InodeTable,
+    nodeid: u64,
+    req_flags: u32,
+    wants_write: bool,
+) -> Result<(), i32> {
+    if get_detached_node_attr(table, nodeid).is_none() {
+        return Err(libc::ENOENT);
+    }
+    if ((req_flags as i32) & libc::O_DIRECTORY) != 0 {
+        return Err(libc::ENOTDIR);
+    }
+    if wants_write {
+        let g = vol.read();
+        if g.store.superblock.degraded_ro
+            || matches!(g.state.health, rafs_core::HealthState::DegradedReadOnly { .. })
+        {
+            return Err(libc::EROFS);
+        }
+    }
+    Ok(())
+}
+
+/// Validates snapshot write-open error precedence (`EISDIR` on snapshot directories, `EROFS` on files).
+pub fn check_snapshot_write_open(
+    vol: &VolumeHandle,
+    ref_name: &str,
+    path: &str,
+) -> Result<(), i32> {
+    let st = vol_stat(vol, ref_name, path).map_err(|e| error_to_errno(&e))?;
+    if st.kind == FileKind::Dir {
+        Err(libc::EISDIR)
+    } else {
+        Err(libc::EROFS)
+    }
+}
+
+/// Resolves and validates a directory target for `handle_readdir` and `handle_readdirplus` (R19-BUG-01).
+pub fn resolve_readdir_target(
+    vol: &VolumeHandle,
+    table: &InodeTable,
+    nodeid: u64,
+) -> Result<NodeTarget, i32> {
+    let target = match get_target(table, nodeid) {
+        Some(t) => t,
+        None if get_detached_node_attr(table, nodeid).is_some() => return Err(libc::ENOTDIR),
+        None => return Err(libc::ENOENT),
+    };
+    match &target {
+        NodeTarget::MetaStatus => return Err(libc::ENOTDIR),
+        NodeTarget::RefPath { ref_name, path, .. } => {
+            if vol_stat(vol, ref_name, path).map_err(|e| error_to_errno(&e))?.kind != FileKind::Dir {
+                return Err(libc::ENOTDIR);
+            }
+        }
+        _ => {}
+    }
+    Ok(target)
+}
+
+/// Validates `handle_create` flags when the target entry already exists and `!O_EXCL` (R19-BUG-02).
+#[inline]
+pub fn validate_create_existing_flags(kind: FileKind, req_flags: u32) -> Result<(), i32> {
+    match kind {
+        FileKind::Dir => Err(libc::EISDIR),
+        FileKind::Symlink => Err(libc::ELOOP),
+        FileKind::File if ((req_flags as i32) & libc::O_DIRECTORY) != 0 => Err(libc::ENOTDIR),
+        FileKind::File => Ok(()),
+    }
+}
+
+/// Validates `handle_link` source & destination parent targets (R19-BUG-03: snapshot->branch returns `EXDEV`).
+pub fn resolve_link_targets(
+    src_t: &NodeTarget,
+    dst_p: &NodeTarget,
+) -> Result<(String, String, String), i32> {
+    let NodeTarget::RefPath { ref_name: br_d, is_snapshot: false, path: dst_parent } = dst_p else {
+        return Err(libc::EROFS);
+    };
+    match src_t {
+        NodeTarget::RefPath { ref_name: br_s, is_snapshot: false, path: src_path } => {
+            if br_s != br_d {
+                return Err(libc::EXDEV);
+            }
+            Ok((br_s.clone(), src_path.clone(), dst_parent.clone()))
+        }
+        _ => Err(libc::EXDEV),
+    }
 }

@@ -37,6 +37,7 @@ pub struct ImportDelta3WalOp {
     pub storage_delta: Option<StorageDelta>,
 }
 
+#[allow(dead_code)]
 pub(crate) fn find_full_base_snap_by_hash(state: &VolumeState, bh: &str) -> Option<(String, Arc<FsNode>)> {
     for (name, sn) in &state.snapshots {
         if sn.tree.root.tree_hash == bh && sn.overlay_base_snap.is_none() {
@@ -82,6 +83,11 @@ fn decode_and_rebind_op(
 }
 
 fn insert_imported_ref(state: &mut VolumeState, op: ImportDelta3WalOp, tree: FsTree) -> RafsResult<()> {
+    let eff_base = state
+        .snapshots
+        .get(&op.base_snap_name)
+        .and_then(|s| s.overlay_base_snap.clone())
+        .unwrap_or_else(|| op.base_snap_name.clone());
     let mut own: OwnExtentMap = AHashMap::with_capacity(op.own_extents.len());
     for (eid, cnt) in op.own_extents {
         if cnt > 0 { own.insert(eid, cnt); }
@@ -90,14 +96,14 @@ fn insert_imported_ref(state: &mut VolumeState, op: ImportDelta3WalOp, tree: FsT
         let meta = op.branch_meta.ok_or_else(|| RafsError::Corruption("ImportDelta3 missing branch_meta".into()))?;
         state.branches.insert(op.import_name, BranchRecord {
             meta, tree, ancestor_snapshots: Vec::new(),
-            overlay_base_snap: Some(op.base_snap_name), own_extents: own, usage_cache: None,
+            overlay_base_snap: Some(eff_base), own_extents: own, usage_cache: None,
         });
     } else {
         let meta = op.snapshot_meta.ok_or_else(|| RafsError::Corruption("ImportDelta3 missing snapshot_meta".into()))?;
         state.next_snapshot_seq = state.next_snapshot_seq.max(meta.snapshot_seq + 1);
         state.snapshots.insert(op.import_name, SnapshotRecord {
             meta, cached_inode_count: op.cached_inode_count, tree,
-            overlay_base_snap: Some(op.base_snap_name), own_extents: own,
+            overlay_base_snap: Some(eff_base), own_extents: own,
         });
     }
     state.content_seq = state.content_seq.max(op.content_seq);

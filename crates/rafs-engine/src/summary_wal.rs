@@ -104,15 +104,13 @@ pub(crate) fn apply_wal_file_blocks_mut(
 pub(crate) type ReplaySnapCache = Option<(*const FsNode, Vec<(ExtentId, u64)>, u64, u64)>;
 
 pub(crate) fn flush_snap_cache_refs(store: &mut StorageState, snap_cache: &mut ReplaySnapCache) {
-    if let Some((_, ref flat, _, ref mut pending_mult)) = snap_cache {
-        if *pending_mult > 0 && !flat.is_empty() {
-            let mult = *pending_mult;
-            for &(eid, cnt) in flat {
+    if let Some((_, flat, _, pending_mult)) = snap_cache.take() {
+        if pending_mult > 0 && !flat.is_empty() {
+            for (eid, cnt) in flat {
                 if let Some(rec) = store.extents.get_mut(&eid) {
-                    rec.refcount = rec.refcount.saturating_add(cnt.saturating_mul(mult));
+                    rec.refcount = rec.refcount.saturating_add(cnt.saturating_mul(pending_mult));
                 }
             }
-            *pending_mult = 0;
         }
     }
 }

@@ -315,3 +315,83 @@ pub(crate) fn try_collect_added_large_clone_diff(
     Ok(true)
 }
 
+
+fn lazy_ref_contains_eid(
+    buf: &[u8],
+    lref: &LazyBlockRef,
+    target_eid: ExtentId,
+) -> bool {
+    let (sl_off, sl_cnt, delta) = match lref {
+        LazyBlockRef::Slice(o, c) => (*o, *c, None),
+        LazyBlockRef::Overlay(ov) => (ov.base_sl_off, ov.base_sl_cnt, Some(&ov.delta_blocks)),
+    };
+    if let Some(m) = delta {
+        if m.values().any(|r| r.extent_id == target_eid) {
+            return true;
+        }
+    }
+    if sl_cnt == 0 {
+        return false;
+    }
+    let mut p = sl_off;
+    for _ in 0..sl_cnt {
+        let bidx = u64::from_le_bytes(buf[p..p + 8].try_into().unwrap());
+        let eid = u64::from_le_bytes(buf[p + 8..p + 16].try_into().unwrap());
+        p += 20;
+        if eid == target_eid && delta.map(|m| !m.contains_key(&bidx)).unwrap_or(true) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Checks whether any newly added large cloned `LazyBlockRef` file in `target_root` (not present in `base_root`)
+/// still references pre-checkpoint `target_eid`, preventing false `unique_extents` decrements when `extra_blocks > 0`.
+pub(crate) fn added_large_clone_holds_pre_eid(
+    base: &Arc<FsNode>,
+    target: &Arc<FsNode>,
+    buf: &[u8],
+    blk_slices: &BlkSliceMap,
+    target_eid: ExtentId,
+) -> bool {
+    fn scan_added_subtree(
+        node: &Arc<FsNode>,
+        buf: &[u8],
+        blk_slices: &BlkSliceMap,
+        target_eid: ExtentId,
+    ) -> bool {
+        match &node.kind {
+            NodeKind::File { .. } => blk_slices
+                .get(&Arc::as_ptr(node))
+                .map(|lr| lazy_ref_contains_eid(buf, lr, target_eid))
+                .unwrap_or(false),
+            NodeKind::Dir { entries } => entries
+                .values()
+                .any(|c| scan_added_subtree(c, buf, blk_slices, target_eid)),
+            NodeKind::Symlink { .. } => false,
+        }
+    }
+    if Arc::ptr_eq(base, target) || base.tree_hash == target.tree_hash {
+        return false;
+    }
+    match (&base.kind, &target.kind) {
+        (NodeKind::Dir { entries: be }, NodeKind::Dir { entries: te }) => {
+            for (name, tchild) in te {
+                match be.get(name) {
+                    Some(bchild) => {
+                        if added_large_clone_holds_pre_eid(bchild, tchild, buf, blk_slices, target_eid) {
+                            return true;
+                        }
+                    }
+                    None => {
+                        if scan_added_subtree(tchild, buf, blk_slices, target_eid) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}

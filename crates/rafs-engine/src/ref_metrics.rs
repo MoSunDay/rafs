@@ -90,12 +90,17 @@ pub(crate) fn compute_snapshot_rbin3_metrics(
 ) -> BinRefMetrics {
     let (inode_count, file_blocks, logical_bytes, unique_bytes, exts) =
         cached_tree_summary(store, &sn.tree.root, cache);
-    let mut exclusive_bytes = 0u64;
-    for (eid, cnt) in exts {
-        if let Some(ext) = store.extents.get(eid) {
-            if ext.refcount == *cnt { exclusive_bytes += ext.payload_len as u64; }
+    let exclusive_bytes = if sn.overlay_base_snap.is_some() {
+        compute_overlay_exclusive_bytes(store, &sn.own_extents)
+    } else {
+        let mut excl = 0u64;
+        for (eid, cnt) in exts {
+            if let Some(ext) = store.extents.get(eid) {
+                if ext.refcount == *cnt { excl += ext.payload_len as u64; }
+            }
         }
-    }
+        excl
+    };
     BinRefMetrics {
         inode_count: *inode_count, file_blocks: *file_blocks, unique_extents: exts.len(),
         logical_bytes: *logical_bytes, unique_bytes: *unique_bytes,
@@ -488,18 +493,23 @@ fn apply_wal_to_ref_view(view: &mut FastRefView, mutation: WalMutation) -> bool 
             let is_empty = op.own_extents.is_empty();
             if !is_empty || op.storage_delta.is_some() { view.refcounts_mutated = true; }
             if let Some(ref d) = op.storage_delta { track_delta_pre_ckpt(view, d); }
+            let eff_base = view
+                .snapshots
+                .get(&op.base_snap_name)
+                .and_then(|s| s.overlay_base_snap.clone())
+                .unwrap_or(op.base_snap_name);
             let has_pre = op.own_extents.iter().any(|&(eid, cnt)| cnt > 0 && eid < view.init_next_extent_id);
             if op.as_branch {
                 if let Some(meta) = op.branch_meta {
                     view.branches.insert(op.import_name, FastBranchView {
                         meta, ancestor_snapshots: Vec::new(),
-                        overlay_base_snap: Some(op.base_snap_name), own_extents_empty: is_empty,
+                        overlay_base_snap: Some(eff_base), own_extents_empty: is_empty,
                         own_has_pre_ckpt: has_pre, metrics: None, ckpt_metrics: None,
                     });
                 }
             } else if let Some(meta) = op.snapshot_meta {
                 view.snapshots.insert(op.import_name, FastSnapView {
-                    meta, overlay_base_snap: Some(op.base_snap_name), own_extents_empty: is_empty, metrics: None,
+                    meta, overlay_base_snap: Some(eff_base), own_extents_empty: is_empty, metrics: None,
                 });
             }
             true

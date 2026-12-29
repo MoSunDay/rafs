@@ -186,6 +186,7 @@ pub fn vol_import_host_dir(
     host_dir: &Path,
     target_prefix: &str,
 ) -> RafsResult<ImportDirStats> {
+    crate::fast_bugfix_r19::validate_import_host_dir(host_dir)?;
     let prefix = normalize_path(target_prefix)?;
     let prefix_comps = split_path_components(&prefix)?;
 
@@ -280,13 +281,7 @@ pub fn vol_import_host_dir(
             for pf in &prepared_files {
                 let pstr = format!("/{}", pf.comps.join("/"));
                 if let Ok(old_n) = lookup_node(&br_tree, &pstr) {
-                    if old_n.nlink == 1 {
-                        if let NodeKind::File { blocks, .. } = &old_n.kind {
-                            for bref in blocks.values() {
-                                *replaced_cnts.entry(bref.extent_id).or_insert(0) += 1;
-                            }
-                        }
-                    }
+                    crate::fast_bugfix_r19::collect_subtree_replaced_extents(&old_n, &mut replaced_cnts);
                 }
                 for (chunk, (_, sha_hex, _)) in pf.data.chunks(BLOCK_SIZE).zip(pf.hashes.iter()) {
                     all_new_shas.insert(sha_hex.as_str());
@@ -294,6 +289,20 @@ pub fn vol_import_host_dir(
                         continue;
                     }
                     add_bytes = add_bytes.saturating_add(chunk.len() as u64);
+                }
+            }
+            for (comps, _) in &symlinks {
+                let pstr = format!("/{}", comps.join("/"));
+                if let Ok(old_n) = lookup_node(&br_tree, &pstr) {
+                    crate::fast_bugfix_r19::collect_subtree_replaced_extents(&old_n, &mut replaced_cnts);
+                }
+            }
+            for (comps, _) in &dirs_to_create {
+                let pstr = format!("/{}", comps.join("/"));
+                if let Ok(old_n) = lookup_node(&br_tree, &pstr) {
+                    if !matches!(old_n.kind, NodeKind::Dir { .. }) {
+                        crate::fast_bugfix_r19::collect_subtree_replaced_extents(&old_n, &mut replaced_cnts);
+                    }
                 }
             }
             let mut freed_solo = 0u64;

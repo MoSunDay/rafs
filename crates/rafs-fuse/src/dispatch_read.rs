@@ -1,4 +1,4 @@
-use crate::fuse_validate::{check_open_o_directory, reject_symlink_open, validate_fuse_entry_name};
+use crate::fuse_validate::{check_open_o_directory, check_snapshot_write_open, reject_symlink_open, resolve_readdir_target, validate_detached_open, validate_fuse_entry_name};
 use crate::abi::{
     FuseAccessIn, FuseAttr, FuseAttrOut, FuseEntryOut, FuseGetxattrIn, FuseGetxattrOut, FuseInitIn, FuseInitOut,
     FuseKstatfs, FuseOpenOut, FuseReadIn, FOPEN_CACHE_DIR, FOPEN_DIRECT_IO, FOPEN_KEEP_CACHE,
@@ -226,15 +226,7 @@ pub fn handle_open(vol: &VolumeHandle, table: &InodeTable, nodeid: u64, body: &[
     let is_trunc = (req_flags as i32 & libc::O_TRUNC) != 0;
     let wants_write = acc == libc::O_WRONLY || acc == libc::O_RDWR || is_trunc;
     let Some(target) = get_target(table, nodeid) else {
-        if ((req_flags as i32) & libc::O_DIRECTORY) != 0 { return Err(libc::ENOTDIR); }
-        if wants_write {
-            let g = vol.read();
-            if g.store.superblock.degraded_ro
-                || matches!(g.state.health, rafs_core::HealthState::DegradedReadOnly { .. })
-            {
-                return Err(libc::EROFS);
-            }
-        }
+        validate_detached_open(vol, table, nodeid, req_flags, wants_write)?;
         let fh = alloc_detached_reopen_fh(table, nodeid, req_flags, is_trunc).ok_or(libc::ENOENT)?;
         let open_flags = if is_trunc {
             0
@@ -247,9 +239,9 @@ pub fn handle_open(vol: &VolumeHandle, table: &InodeTable, nodeid: u64, body: &[
     };
     check_open_o_directory(vol, &target, req_flags)?;
     reject_symlink_open(vol, &target)?;
-    if matches!(target, NodeTarget::RefPath { is_snapshot: true, .. }) {
+    if let NodeTarget::RefPath { ref_name, is_snapshot: true, path } = &target {
         if wants_write {
-            return Err(libc::EROFS);
+            check_snapshot_write_open(vol, ref_name, path)?;
         }
         return Ok(struct_to_bytes(&FuseOpenOut {
             fh: 0,
@@ -351,7 +343,7 @@ pub fn handle_read(vol: &VolumeHandle, table: &InodeTable, nodeid: u64, body: &[
 
 pub fn handle_readdir(vol: &VolumeHandle, table: &InodeTable, nodeid: u64, body: &[u8]) -> FuseReply {
     let req: FuseReadIn = read_struct(body).ok_or(libc::EINVAL)?;
-    let target = get_target(table, nodeid).ok_or(libc::ENOENT)?;
+    let target = resolve_readdir_target(vol, table, nodeid)?;
     let max_len = req.size as usize;
     let start = req.offset as usize;
 
@@ -479,7 +471,7 @@ fn zero_entry_out() -> FuseEntryOut {
 
 pub fn handle_readdirplus(vol: &VolumeHandle, table: &InodeTable, nodeid: u64, body: &[u8]) -> FuseReply {
     let req: FuseReadIn = read_struct(body).ok_or(libc::EINVAL)?;
-    let target = get_target(table, nodeid).ok_or(libc::ENOENT)?;
+    let target = resolve_readdir_target(vol, table, nodeid)?;
     let max_len = req.size as usize;
     let start = req.offset as usize;
     let zero_ent = zero_entry_out();

@@ -32,7 +32,7 @@ fn collect_subtree_shas(
     slices: &BlkSliceMap,
     ext: &mut FastExtLookup<'_>,
     dedup_enabled: bool,
-    base_slice_nodes: &AHashMap<(usize, u32), &Arc<FsNode>>,
+    base_slice_idx: &crate::fast_slice_match_r19::BaseSliceIndex<'_>,
     counted_slices: &mut AHashSet<(usize, u32)>,
     deferred_runs: &mut Vec<(Arc<FsNode>, (u64, usize))>,
     excluded_run_eids: &mut AHashSet<ExtentId>,
@@ -41,18 +41,10 @@ fn collect_subtree_shas(
 ) -> RafsResult<()> {
     match &node.kind {
         NodeKind::File { .. } => {
-            if let Some(lref) = slices.get(&Arc::as_ptr(node)) {
-                let key = match lref {
-                    crate::fast_large_delta::LazyBlockRef::Slice(o, c) => (*o, *c),
-                    crate::fast_large_delta::LazyBlockRef::Overlay(ov) => (ov.base_sl_off, ov.base_sl_cnt),
-                };
-                if let Some(&base_file) = base_slice_nodes.get(&key) {
-                    if crate::fast_delta_r18::try_export_diff_large_file_pair_r18(
-                        base_file, node, buf, slices, ext, dedup_enabled, counted_slices, deferred_runs, excluded_run_eids, out, skipped_pruned,
-                    )? {
-                        return Ok(());
-                    }
-                }
+            if crate::fast_slice_match_r19::try_export_added_file_cross_slice_r19(
+                node, buf, slices, base_slice_idx, ext, dedup_enabled, counted_slices, deferred_runs, excluded_run_eids, out, skipped_pruned,
+            )? {
+                return Ok(());
             }
             for_each_file_block(node, buf, slices, ext, |_, eid, _, sha| {
                 out.entry(sha).or_insert(eid);
@@ -60,7 +52,7 @@ fn collect_subtree_shas(
         }
         NodeKind::Dir { entries } => {
             for child in entries.values() {
-                collect_subtree_shas(child, buf, slices, ext, dedup_enabled, base_slice_nodes, counted_slices, deferred_runs, excluded_run_eids, out, skipped_pruned)?;
+                collect_subtree_shas(child, buf, slices, ext, dedup_enabled, base_slice_idx, counted_slices, deferred_runs, excluded_run_eids, out, skipped_pruned)?;
             }
             Ok(())
         }
@@ -257,7 +249,7 @@ fn collect_diff_extents(
     slices: &BlkSliceMap,
     ext: &mut FastExtLookup<'_>,
     dedup_enabled: bool,
-    base_slice_nodes: &AHashMap<(usize, u32), &Arc<FsNode>>,
+    base_slice_idx: &crate::fast_slice_match_r19::BaseSliceIndex<'_>,
     counted_slices: &mut AHashSet<(usize, u32)>,
     deferred_runs: &mut Vec<(Arc<FsNode>, (u64, usize))>,
     excluded_run_eids: &mut AHashSet<ExtentId>,
@@ -285,15 +277,17 @@ fn collect_diff_extents(
         (NodeKind::Dir { entries: b_ent }, NodeKind::Dir { entries: t_ent }) => {
             for (name, t_child) in t_ent {
                 if let Some(b_child) = b_ent.get(name) {
-                    collect_diff_extents(b_child, t_child, buf, slices, ext, dedup_enabled, base_slice_nodes, counted_slices, deferred_runs, excluded_run_eids, candidates, skipped_pruned)?;
+                    collect_diff_extents(b_child, t_child, buf, slices, ext, dedup_enabled, base_slice_idx, counted_slices, deferred_runs, excluded_run_eids, candidates, skipped_pruned)?;
                 } else {
-                    collect_subtree_shas(t_child, buf, slices, ext, dedup_enabled, base_slice_nodes, counted_slices, deferred_runs, excluded_run_eids, candidates, skipped_pruned)?;
+                    collect_subtree_shas(t_child, buf, slices, ext, dedup_enabled, base_slice_idx, counted_slices, deferred_runs, excluded_run_eids, candidates, skipped_pruned)?;
                 }
             }
             Ok(())
         }
         (NodeKind::File { .. }, NodeKind::File { .. }) => {
             if crate::fast_delta_r18::try_export_diff_large_file_pair_r18(
+                base, target, buf, slices, ext, dedup_enabled, counted_slices, deferred_runs, excluded_run_eids, candidates, skipped_pruned,
+            )? || crate::fast_slice_match_r19::try_export_diff_cross_slice_r19(
                 base, target, buf, slices, ext, dedup_enabled, counted_slices, deferred_runs, excluded_run_eids, candidates, skipped_pruned,
             )? {
                 return Ok(());
@@ -313,7 +307,7 @@ fn collect_diff_extents(
             *skipped_pruned += local_skipped.len();
             Ok(())
         }
-        _ => collect_subtree_shas(target, buf, slices, ext, dedup_enabled, base_slice_nodes, counted_slices, deferred_runs, excluded_run_eids, candidates, skipped_pruned),
+        _ => collect_subtree_shas(target, buf, slices, ext, dedup_enabled, base_slice_idx, counted_slices, deferred_runs, excluded_run_eids, candidates, skipped_pruned),
     }
 }
 
@@ -548,15 +542,14 @@ pub fn try_export_stream_fast(
         disk_cache: AHashMap::new(),
     };
 
-    let mut base_slice_nodes: AHashMap<(usize, u32), &Arc<FsNode>> = AHashMap::new();
-    crate::fast_delta_r18::build_base_slice_node_index(&base_tree.root, &blk_slices, &mut base_slice_nodes);
+    let base_slice_idx = crate::fast_slice_match_r19::build_base_slice_index_r19(&base_tree.root, &buf, &blk_slices, None);
     let mut counted_slices: AHashSet<(usize, u32)> = AHashSet::new();
     let mut candidates: AHashMap<Hash32, ExtentId> = AHashMap::new();
     let mut deferred_runs: Vec<(Arc<FsNode>, (u64, usize))> = Vec::new();
     let mut excluded_run_eids: AHashSet<ExtentId> = AHashSet::new();
     let mut skipped_base = 0usize;
     collect_diff_extents(
-        &base_tree.root, &target_tree.root, &buf, &blk_slices, &mut ext, state.dedup_enabled, &base_slice_nodes, &mut counted_slices, &mut deferred_runs, &mut excluded_run_eids, &mut candidates, &mut skipped_base,
+        &base_tree.root, &target_tree.root, &buf, &blk_slices, &mut ext, state.dedup_enabled, &base_slice_idx, &mut counted_slices, &mut deferred_runs, &mut excluded_run_eids, &mut candidates, &mut skipped_base,
     )?;
 
     let mut resolved: Vec<(Hash32, ExtentRecord)> = Vec::with_capacity(candidates.len());

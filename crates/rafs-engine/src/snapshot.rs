@@ -145,17 +145,22 @@ pub fn inspect_snapshot(
     collect_tree_extents_fast(&rec.tree.root, &mut snap_extents);
 
     let mut logical_bytes = 0u64;
-    let mut exclusive_bytes = 0u64;
     let mut file_blocks = 0usize;
+    let mut full_exclusive_bytes = 0u64;
     for (eid, cnt) in &snap_extents {
         file_blocks += *cnt as usize;
         if let Some(ext) = store.extents.get(eid) {
             logical_bytes += ext.payload_len as u64 * cnt;
             if ext.refcount == *cnt {
-                exclusive_bytes += ext.payload_len as u64;
+                full_exclusive_bytes += ext.payload_len as u64;
             }
         }
     }
+    let exclusive_bytes = if rec.overlay_base_snap.is_some() {
+        crate::branch_accounting::compute_overlay_exclusive_bytes(store, &rec.own_extents)
+    } else {
+        full_exclusive_bytes
+    };
     Ok(SnapshotInspect {
         meta: rec.meta.clone(),
         file_blocks,

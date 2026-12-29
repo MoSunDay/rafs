@@ -67,7 +67,22 @@ fn try_diff_shared_lazy_file_blocks(
         LazyBlockRef::Overlay(ov) => (ov.base_sl_off, ov.base_sl_cnt, Some(&ov.delta_blocks)),
     };
     if bo != to || bc != tc {
-        return Ok(None);
+        let Some(cdiff) = crate::fast_slice_match_r19::diff_two_lazy_refs_bounded(&ctx.buf, bl, tl, 4096) else {
+            return Ok(None);
+        };
+        let mut changed = Vec::with_capacity(cdiff.diffs.len());
+        for d in cdiff.diffs {
+            let eq = match (d.base, d.target) {
+                (None, None) => true,
+                (Some((ae, al, asha)), Some((be, blen, bsha))) => blocks_sha_equal_with_disk(
+                    ae, al, asha.unwrap_or(""), be, blen, bsha.unwrap_or(""),
+                    &ctx.file, &ctx.sb, &ctx.hdr, &ctx.wal_shas, sha_cache,
+                )?,
+                _ => false,
+            };
+            if !eq { changed.push(d.blk_idx); }
+        }
+        return Ok(Some(changed));
     }
     let mut keys: BTreeSet<u64> = BTreeSet::new();
     if let Some(m) = bd { keys.extend(m.keys().copied()); }

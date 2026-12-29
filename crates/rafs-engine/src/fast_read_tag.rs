@@ -294,6 +294,7 @@ pub fn try_fast_set_tag(
     tag_value: &str,
     agent_id: Option<String>,
 ) -> RafsResult<Option<()>> {
+    crate::fast_bugfix_r19::validate_tag_key(tag_key)?;
     let norm = normalize_path(file_path)?;
     let (file, sb) = open_storage_rw_header(path)?;
     if sb.degraded_ro || sb.wal_fenced || sb.checkpoint_len < RBIN3_HEADER_SIZE as u64 {

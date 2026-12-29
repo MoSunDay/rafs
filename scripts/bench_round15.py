@@ -110,6 +110,12 @@ def build_unique_256m_seed(seed_dir, weight_mb=256, num_json=200):
 
 
 def force_clean_ckpt(rafs_bin, vol):
+    run_rafs(rafs_bin, vol, ["branch", "fork", "s_base", "_b_ckpt"])
+    run_rafs(rafs_bin, vol, ["write", "--branch", "_b_ckpt", "--path", "/_ckpt_tmp", "--text", "__rafs_ckpt_1__"])
+    fbig = vol + ".ckpt257k.tmp"; open(fbig, "wb").write(b"Z" * (256 * 1024 + 1))
+    run_rafs(rafs_bin, vol, ["write", "--branch", "_b_ckpt", "--path", "/_ckpt_tmp", "--input-file", fbig]); os.remove(fbig)
+    run_rafs(rafs_bin, vol, ["clone", "--branch", "_b_ckpt", "--src", "/_ckpt_tmp", "--dst", "/_ckpt_c"])
+    run_rafs(rafs_bin, vol, ["branch", "delete", "_b_ckpt"])
     run_rafs(rafs_bin, vol, ["snapshot", "create", "--branch", "main", "s_force_ckpt"])
     run_rafs(rafs_bin, vol, ["snapshot", "retention", "--keep-last", "0"])
 

@@ -11,7 +11,7 @@ use crate::tree::count_tree_inodes;
 use crate::tree_reader::read_rbin3_trees_with_head;
 use crate::wal_codec::encode_wal_mutation;
 use crate::wal_replay_r12::{
-    any_ref_has_hash, find_full_base_snap_by_hash, ImportDelta3WalOp,
+    any_ref_has_hash, ImportDelta3WalOp,
 };
 use ahash::{AHashMap, AHashSet};
 use rafs_core::{
@@ -90,7 +90,9 @@ pub fn try_fast_import_stream_v3(
     if state.branches.contains_key(import_as_name) || state.snapshots.contains_key(import_as_name) {
         return Err(RafsError::AlreadyExists(format!("ref '{import_as_name}' already exists")));
     }
-    let Some((base_snap_name, base_root)) = find_full_base_snap_by_hash(&state, bh) else {
+    let Some((base_snap_name, base_root, base_is_overlay)) =
+        crate::fast_import_r19::find_base_snap_for_fast_import(&state, &wal, bh)
+    else {
         if !any_ref_has_hash(&state, bh) {
             return Err(RafsError::Conflict(format!(
                 "broken incremental chain: required base root_hash '{bh}' not found on destination volume"
@@ -268,6 +270,14 @@ pub fn try_fast_import_stream_v3(
         return Err(RafsError::Corruption(format!(
             "imported delta3 tree failed Merkle check: target={} actual={}", target_root_hash, rebound_root.tree_hash
         )));
+    }
+    if base_is_overlay {
+        let base_sn = &state.snapshots[&base_snap_name];
+        if !crate::fast_import_r19::merge_inherited_overlay_own_extents(
+            base_sn, &tree.root, &patched_map, &blk_slices, init_eid, &wal, &mut own_extents, &mut refcount_delta_map,
+        )? {
+            return Ok(None);
+        }
     }
     let root_hash = rebound_root.tree_hash.clone();
     let cached_inode_count = if as_branch { 0 } else { count_tree_inodes(&rebound_root) };

@@ -74,10 +74,12 @@ fn unique_blocks(seed: u8, n: usize) -> Vec<u8> {
 
 fn force_clean_ckpt(vol: &Path) {
     run_json(vol, &["branch", "fork", "s_base", "_r16_ckpt_b"]);
-    run_json(
-        vol,
-        &["clone", "--branch", "_r16_ckpt_b", "--src", "/meta/cfg_0.json", "--dst", "/meta/_c.json"],
-    );
+    run_json(vol, &["write", "--branch", "_r16_ckpt_b", "--path", "/_ckpt_tmp", "--text", "__rafs_ckpt_1__"]);
+    let fbig = vol.with_extension("ckpt257k.tmp");
+    std::fs::write(&fbig, vec![b'Z'; 256 * 1024 + 1]).unwrap();
+    run_json(vol, &["write", "--branch", "_r16_ckpt_b", "--path", "/_ckpt_tmp", "--input-file", fbig.to_str().unwrap()]);
+    let _ = std::fs::remove_file(&fbig);
+    run_json(vol, &["clone", "--branch", "_r16_ckpt_b", "--src", "/_ckpt_tmp", "--dst", "/_ckpt_c"]);
     run_json(vol, &["branch", "delete", "_r16_ckpt_b"]);
     run_json(vol, &["snapshot", "create", "--branch", "main", "_r16_ckpt_s"]);
     run_json(vol, &["snapshot", "retention", "--keep-last", "0"]);

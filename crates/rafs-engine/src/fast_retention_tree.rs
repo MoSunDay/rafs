@@ -8,10 +8,10 @@ use crate::state::{MetaPolicyOp, WalMutation};
 use crate::tree_reader::read_rbin3_trees_with_head;
 use ahash::{AHashMap, AHashSet};
 use rafs_core::{
-    now_ms, AuditEvent, AuditOp, ExtentId, HealthState, RafsResult, SnapSeq, SnapshotMeta,
+    now_ms, AuditEvent, AuditOp, ExtentId, HealthState, RafsResult, SnapshotMeta,
     RetentionPolicy, Superblock,
 };
-use rafs_storage::{free_index_from_slots, free_index_insert, GcReclaimStats};
+use rafs_storage::GcReclaimStats;
 use std::collections::BTreeSet;
 use std::fs::File;
 
@@ -38,7 +38,6 @@ pub(crate) fn try_fast_apply_retention_tree_dirty(
     if wal.live_count_uncertain
         || wal.rc_dec_uncertain_below_eid > 0
         || !wal.wal_removed.is_empty()
-        || (!tail.free_slots.is_empty() && !wal.wal_upserted.is_empty())
     {
         return Ok(None);
     }
@@ -50,7 +49,6 @@ pub(crate) fn try_fast_apply_retention_tree_dirty(
 
     let mut live_extents = hdr.extent_count as i64;
     let mut live_bytes = hdr.live_extent_bytes as i64;
-    let mut free_index = free_index_from_slots(&tail.free_slots);
     for eid in touched {
         let disk_rec = if eid < init_eid { bsearch_extent_record_on_disk(file, sb, &hdr, eid)? } else { None };
         let was_live = disk_rec.is_some();
@@ -62,7 +60,6 @@ pub(crate) fn try_fast_apply_retention_tree_dirty(
             let dr = disk_rec.unwrap();
             live_extents -= 1;
             live_bytes -= dr.payload_len as i64;
-            free_index_insert(&mut free_index, dr.offset, dr.alloc_len);
         } else if !was_live && rc_lb > 0 {
             live_extents += 1;
             live_bytes += cur_plen as i64;
@@ -72,11 +69,7 @@ pub(crate) fn try_fast_apply_retention_tree_dirty(
     let now = now_override_ms.unwrap_or_else(now_ms);
     let mut ordered: Vec<SnapshotMeta> = state.snapshots.values().map(|s| s.meta.clone()).collect();
     ordered.sort_by_key(|m| m.snapshot_seq);
-    let protected_ancestors: BTreeSet<SnapSeq> = state
-        .branches
-        .values()
-        .flat_map(|b| b.ancestor_snapshots.iter().copied())
-        .collect();
+    let protected_ancestors = crate::state::active_ancestor_snapshot_seqs(&state);
     let mut keep_set: BTreeSet<String> = BTreeSet::new();
     let mut protected_list: Vec<String> = Vec::new();
     for meta in &ordered {
@@ -122,15 +115,27 @@ pub(crate) fn try_fast_apply_retention_tree_dirty(
         let Some(sn) = state.snapshots.get(&meta.name) else { return Ok(None); };
         let has_dep = state.branches.values().any(|b| b.overlay_base_snap.as_deref() == Some(meta.name.as_str()))
             || state.snapshots.values().any(|s| s.overlay_base_snap.as_deref() == Some(meta.name.as_str()));
-        if has_dep || sn.overlay_base_snap.is_none() || wal.uncertain_own_snaps.contains(&meta.name) {
+        if has_dep {
             return Ok(None);
         }
-        // Surviving covering pre-ckpt snapshot guarantees cloned pre-ckpt slices cannot drop to rc=0.
-        if wal.large_clones.has_snap(&meta.name) {
-            let base_ok = sn.overlay_base_snap.as_deref().map(|b| keep_set.contains(b)).unwrap_or(false);
-            if !base_ok { return Ok(None); }
-        }
-        for (&eid, &cnt) in &sn.own_extents {
+        let dec_extents: crate::branch_accounting::OwnExtentMap = if sn.overlay_base_snap.is_none() {
+            let Some(post) = crate::fast_cancel_r19::collect_full_snap_retention_post_extents(
+                &state, &tail, &hdr, &buf, &blk_slices, init_eid, &keep_set, &meta.name,
+            )? else {
+                return Ok(None);
+            };
+            post
+        } else {
+            if wal.uncertain_own_snaps.contains(&meta.name) {
+                return Ok(None);
+            }
+            if wal.large_clones.has_snap(&meta.name) {
+                let base_ok = sn.overlay_base_snap.as_deref().map(|b| keep_set.contains(b)).unwrap_or(false);
+                if !base_ok { return Ok(None); }
+            }
+            sn.own_extents.clone()
+        };
+        for (&eid, &cnt) in &dec_extents {
             if cnt == 0 { continue; }
             let Some((rc_lb, is_exact, plen)) = resolve_live_refcount_bound(file, sb, &hdr, eid, &wal)? else {
                 return Ok(None);

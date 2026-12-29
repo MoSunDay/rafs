@@ -318,8 +318,12 @@ pub(crate) fn step_exact_dirty_wal(
         WalMutation::ImportDelta3(op) => {
             let d_ok = match &op.storage_delta { Some(d) => apply_tracked_storage_delta(st, d, None)?, None => true };
             if d_ok {
+                let eff_base = sn_ov
+                    .get(&op.base_snap_name)
+                    .and_then(|(ov, _)| ov.clone())
+                    .unwrap_or_else(|| op.base_snap_name.clone());
                 let own: OwnExtentMap = op.own_extents.iter().copied().filter(|&(_, c)| c > 0).collect();
-                let pair = (Some(op.base_snap_name.clone()), own);
+                let pair = (Some(eff_base), own);
                 if op.as_branch { br_ov.insert(op.import_name.clone(), pair); }
                 else { sn_ov.insert(op.import_name.clone(), pair); }
             }

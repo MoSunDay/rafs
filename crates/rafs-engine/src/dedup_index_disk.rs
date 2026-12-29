@@ -157,6 +157,7 @@ use rafs_storage::scan_wal_records;
 pub(crate) struct FastWriteWalReplay {
     pub valid_end_offset: u64,
     pub last_seq: CommitSeq,
+    pub n_frames: usize,
     pub max_tx: u64,
     pub next_eid: u64,
     pub next_off: u64,
@@ -171,6 +172,7 @@ pub(crate) struct FastWriteWalReplay {
     pub rc_inc_uncertain_below_eid: ExtentId,
     pub rc_dec_uncertain_below_eid: ExtentId,
     pub live_count_uncertain: bool,
+    pub has_free_slots_delta: bool,
     pub large_clones: crate::fast_clone_large::LargeCloneTrack,
 }
 
@@ -213,7 +215,9 @@ fn apply_wal_delta_to_maps(
     wal_removed: &mut AHashSet<ExtentId>,
     wal_rc_deltas: &mut AHashMap<ExtentId, i64>,
     rc_dec_uncertain_below_eid: ExtentId,
+    has_free_slots_delta: &mut bool,
 ) {
+    if d.free_slots.is_some() { *has_free_slots_delta = true; }
     for &eid in &d.removed_extents {
         wal_removed.insert(eid);
         wal_upserted.remove(&eid);
@@ -353,8 +357,10 @@ pub(crate) fn replay_wal_for_fast_write_opts(
     let mut rc_inc_uncertain_below_eid: ExtentId = 0;
     let mut rc_dec_uncertain_below_eid: ExtentId = 0;
     let mut live_count_uncertain = false;
+    let mut has_free_slots_delta = false;
     let mut large_clones = crate::fast_clone_large::LargeCloneTrack::default();
 
+    let n_frames = scan.records.len();
     for rec in scan.records {
         last_seq = rec.commit_seq;
         max_tx = max_tx.max(rec.tx_id);
@@ -367,15 +373,14 @@ pub(crate) fn replay_wal_for_fast_write_opts(
             WalMutation::WriteFileBlocks { branch, own_extents_delta, storage_delta, .. }
             | WalMutation::ApplyNode { branch, own_extents_delta, storage_delta, .. } => {
                 large_clones.on_own_delta(branch, own_extents_delta, init_eid);
-                if let Some(d) = storage_delta { apply_wal_delta_to_maps(d, &mut next_eid, &mut next_off, &mut dedup_hits, &mut dedup_saved, &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas, rc_dec_uncertain_below_eid); }
+                if let Some(d) = storage_delta { apply_wal_delta_to_maps(d, &mut next_eid, &mut next_off, &mut dedup_hits, &mut dedup_saved, &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas, rc_dec_uncertain_below_eid, &mut has_free_slots_delta); }
             }
             WalMutation::RenamePath { storage_delta, .. }
             | WalMutation::Hardlink { storage_delta, .. } => {
                 if let Some(d) = storage_delta {
                     apply_wal_delta_to_maps(
                         d, &mut next_eid, &mut next_off, &mut dedup_hits, &mut dedup_saved,
-                        &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas, rc_dec_uncertain_below_eid,
-                    );
+                        &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas, rc_dec_uncertain_below_eid, &mut has_free_slots_delta);
                 }
             }
             WalMutation::TruncateFile { branch: b, tail_delta: delta_opt, .. }
@@ -383,8 +388,7 @@ pub(crate) fn replay_wal_for_fast_write_opts(
                 if let Some(d) = delta_opt {
                     apply_wal_delta_to_maps(
                         d, &mut next_eid, &mut next_off, &mut dedup_hits, &mut dedup_saved,
-                        &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas, rc_dec_uncertain_below_eid,
-                    );
+                        &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas, rc_dec_uncertain_below_eid, &mut has_free_slots_delta);
                 }
                 uncertain_own_branches.insert(b.clone());
                 full_branch_post.insert(b.clone(), None);
@@ -396,8 +400,7 @@ pub(crate) fn replay_wal_for_fast_write_opts(
                 if let Some(ref d) = op.storage_delta {
                     apply_wal_delta_to_maps(
                         d, &mut next_eid, &mut next_off, &mut dedup_hits, &mut dedup_saved,
-                        &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas, rc_dec_uncertain_below_eid,
-                    );
+                        &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas, rc_dec_uncertain_below_eid, &mut has_free_slots_delta);
                 }
                 if op.as_branch {
                     uncertain_own_branches.remove(&op.import_name);
@@ -410,8 +413,7 @@ pub(crate) fn replay_wal_for_fast_write_opts(
                 if let Some(ref d) = op.storage_delta {
                     apply_wal_delta_to_maps(
                         d, &mut next_eid, &mut next_off, &mut dedup_hits, &mut dedup_saved,
-                        &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas, rc_dec_uncertain_below_eid,
-                    );
+                        &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas, rc_dec_uncertain_below_eid, &mut has_free_slots_delta);
                 }
             }
             WalMutation::ReflinkRange { dst_branch, .. } => {
@@ -571,21 +573,10 @@ pub(crate) fn replay_wal_for_fast_write_opts(
                     let basic_ok = rc_dec_uncertain_below_eid == 0
                         && !wal_removed.iter().any(|&e| e < init_eid)
                         && !wal_upserted.keys().any(|&e| e < init_eid);
-                    let pre_dec_ok = if !basic_ok {
-                        false
-                    } else if !wal_rc_deltas.iter().any(|(&e, &d)| e < init_eid && d < 0) {
-                        true
-                    } else if was_imm {
-                        crate::fast_full_cancel::pre_ckpt_decs_survive_on_disk(file, sb, init_eid, &wal_rc_deltas)?
-                    } else {
-                        false
-                    };
-                    let paired_full_post = if !has_dep && pre_dec_ok {
-                        post_ckpt_full_snaps.remove(name)
-                    } else {
-                        post_ckpt_full_snaps.remove(name);
-                        None
-                    };
+                    let cand_full = post_ckpt_full_snaps.remove(name);
+                    let paired_full_post = crate::fast_cancel_r19::resolve_paired_full_snap_delete_r19(
+                        file, sb, init_eid, basic_ok, has_dep, &wal_rc_deltas, cand_full,
+                    )?;
                     if paired_full_post.is_some() && was_imm {
                         unpaired_imm_bumps = unpaired_imm_bumps.saturating_sub(1);
                         if unpaired_imm_bumps == 0 && !other_pre_rc_inc && rc_inc_uncertain_below_eid <= init_eid {
@@ -743,6 +734,7 @@ pub(crate) fn replay_wal_for_fast_write_opts(
     Ok(Some(FastWriteWalReplay {
         valid_end_offset: scan.valid_end_offset,
         last_seq,
+        n_frames,
         max_tx,
         next_eid,
         next_off,
@@ -757,6 +749,7 @@ pub(crate) fn replay_wal_for_fast_write_opts(
         rc_inc_uncertain_below_eid,
         rc_dec_uncertain_below_eid,
         live_count_uncertain,
+        has_free_slots_delta,
         large_clones,
     }))
 }

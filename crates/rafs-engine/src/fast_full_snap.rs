@@ -186,20 +186,26 @@ fn compute_diff_metrics_against_ckpt_ref(
 
         let wd = wal.wal_rc_deltas.get(&eid).copied().unwrap_or(0);
         if rem_c > 0 && add_c == 0 {
-            let ckpt_single = ckpt_m.file_blocks == ckpt_m.unique_extents;
-            let pigeonhole_zero = if ckpt_single {
-                true
-            } else {
-                match bsearch_extent_record_on_disk(file, sb, hdr, eid)? {
-                    Some(rec) => rem_c >= if ckpt_was_full { rec.refcount.saturating_sub(1) } else { rec.refcount },
-                    None => return Ok(None),
+            let held_by_added_clone = extra_blocks > 0
+                && crate::fast_clone_large::added_large_clone_holds_pre_eid(
+                    ckpt_root, target_root, buf, blk_slices, eid,
+                );
+            if !held_by_added_clone {
+                let ckpt_single = ckpt_m.file_blocks == ckpt_m.unique_extents;
+                let pigeonhole_zero = if ckpt_single {
+                    true
+                } else {
+                    match bsearch_extent_record_on_disk(file, sb, hdr, eid)? {
+                        Some(rec) => rem_c >= if ckpt_was_full { rec.refcount.saturating_sub(1) } else { rec.refcount },
+                        None => return Ok(None),
+                    }
+                };
+                if !pigeonhole_zero {
+                    return Ok(None);
                 }
-            };
-            if !pigeonhole_zero {
-                return Ok(None);
+                uniq_ext_delta -= 1;
+                uniq_bytes_delta -= plen as i64;
             }
-            uniq_ext_delta -= 1;
-            uniq_bytes_delta -= plen as i64;
         } else if add_c > 0 && rem_c == 0 {
             if ckpt_m.unique_extents != hdr.extent_count as usize {
                 return Ok(None);
