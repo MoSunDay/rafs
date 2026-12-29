@@ -1,11 +1,11 @@
 use crate::bin_codec::{RBIN3_FLAG_EXTENTS_SORTED, RBIN3_HEADER_SIZE};
 use crate::dedup_index_disk::{
-    lookup_dedup_sha256_on_disk, replay_wal_for_fast_write, resolve_live_extent,
-    RBIN3_FLAG_DEDUP_INDEX,
+    lookup_dedup_sha256_on_disk, probe_live_extent_for_dedup, replay_wal_for_fast_write,
+    DedupProbe, RBIN3_FLAG_DEDUP_INDEX,
 };
 use crate::guardrail::{enforce_guardrails, GuardOp};
 use crate::state::{StorageDelta, WalMutation};
-use crate::tree::{count_tree_inodes, lookup_node, BlockRef, FsTree, NodeKind};
+use crate::tree::{count_tree_inodes, lookup_node, BlockRef};
 use crate::tree_reader::read_rbin3_trees_with_head;
 use crate::volume::open_volume_handle;
 use crate::volume_io::{vol_import_host_dir, ImportDirStats};
@@ -28,39 +28,6 @@ use walkdir::WalkDir;
 
 const MAX_FAST_IMPORT_DIR_ENTRIES: usize = 64;
 const MAX_FAST_IMPORT_DIR_BYTES: u64 = 256 * 1024;
-
-fn check_existing_safe_for_fast_import(
-    tree: &FsTree,
-    dirs: &[(Vec<String>, Option<u32>)],
-    files: &[(Vec<String>, PathBuf)],
-    symlinks: &[(Vec<String>, String)],
-) -> bool {
-    for (comps, _) in dirs {
-        for d in 1..=comps.len() {
-            let sub = format!("/{}", comps[..d].join("/"));
-            if let Ok(n) = lookup_node(tree, &sub) {
-                if !matches!(n.kind, NodeKind::Dir { .. }) {
-                    return false;
-                }
-            }
-        }
-    }
-    for (is_sym, comps) in files.iter().map(|(c, _)| (false, c)).chain(symlinks.iter().map(|(c, _)| (true, c))) {
-        for d in 1..comps.len() {
-            let sub = format!("/{}", comps[..d].join("/"));
-            if let Ok(n) = lookup_node(tree, &sub) {
-                if !matches!(n.kind, NodeKind::Dir { .. }) { return false; }
-            }
-        }
-        let full = format!("/{}", comps.join("/"));
-        if let Ok(n) = lookup_node(tree, &full) {
-            if is_sym || n.nlink > 1 || !matches!(n.kind, NodeKind::File { size: 0, .. }) {
-                return false;
-            }
-        }
-    }
-    true
-}
 
 pub fn try_fast_import_host_dir(
     path: &Path,
@@ -126,6 +93,7 @@ pub fn try_fast_import_host_dir(
     {
         return Ok(None);
     }
+    let ckpt_br_root = state.branches.get(branch).map(|b| std::sync::Arc::clone(&b.tree.root));
     let Some(mut wal) = replay_wal_for_fast_write(
         &file, &sb, &mut state, &buf, &mut blk_slices, init_eid, init_hits, init_saved,
     )? else {
@@ -135,7 +103,9 @@ pub fn try_fast_import_host_dir(
         return Err(RafsError::NotFound(format!("branch '{branch}' not found")));
     }
     let quota_excl_cur = if state.branches[branch].meta.quota.max_exclusive_bytes.is_some() {
-        match crate::fast_snap_inspect::compute_fast_overlay_exclusive_bytes(&file, &sb, &hdr, &state, &wal, branch)? {
+        match crate::fast_quota_full::compute_fast_branch_exclusive_bytes(
+            &file, &sb, &hdr, &state, &wal, &buf, &blk_slices, init_eid, ckpt_br_root.as_ref(), branch,
+        )? {
             Some(cur) => Some(cur),
             None => return Ok(None),
         }
@@ -155,9 +125,15 @@ pub fn try_fast_import_host_dir(
         }
     }
     let br = &state.branches[branch];
-    if !check_existing_safe_for_fast_import(&br.tree, &dirs_to_create, &files_to_read, &symlinks) {
+    let allow_overwrite = (hdr.flags & RBIN3_FLAG_EXTENTS_SORTED) != 0
+        && wal.rc_dec_uncertain_below_eid == 0
+        && (br.overlay_base_snap.is_none() || !wal.uncertain_own_branches.contains(branch));
+    let Some(replaced_extents) = crate::fast_quota_merge::collect_fast_import_replaced_extents(
+        &br.tree, &dirs_to_create, &files_to_read, &symlinks,
+        &buf, &blk_slices, allow_overwrite, MAX_FAST_IMPORT_DIR_BYTES,
+    )? else {
         return Ok(None);
-    }
+    };
 
     // Count & pre-allocate inodes deterministically for all new dirs, files, symlinks
     let mut new_dir_paths: AHashSet<String> = AHashSet::new();
@@ -208,9 +184,10 @@ pub fn try_fast_import_host_dir(
     let mut new_extents: AHashMap<ExtentId, ExtentRecord> = AHashMap::new();
     let mut new_order: Vec<ExtentId> = Vec::new();
     let mut local_dedup: AHashMap<String, ExtentId> = AHashMap::new();
+    let mut local_own = if is_overlay { br.own_extents.clone() } else { Default::default() };
     let mut refcount_delta_map: BTreeMap<ExtentId, i64> = BTreeMap::new();
     let mut own_delta_map: BTreeMap<ExtentId, i64> = BTreeMap::new();
-    let empty_local: AHashMap<ExtentId, Option<ExtentRecord>> = AHashMap::new();
+
     let first_off = align_up(wal.next_off, EXTENT_ALIGN);
     let mut batch_buf: Vec<u8> = Vec::new();
     let mut bytes_imported = 0u64;
@@ -239,10 +216,14 @@ pub fn try_fast_import_host_dir(
                     };
                     let mut hit = None;
                     if let Some(e) = cand {
-                        if let Some(rec) = resolve_live_extent(&file, &sb, &hdr, e, &empty_local, &wal.wal_extents)? {
-                            if rec.refcount > 0 && rec.sha256_hex == sha_hex && rec.payload_len == chunk.len() as u32 {
+                        match probe_live_extent_for_dedup(&file, &sb, &hdr, e, &wal)? {
+                            DedupProbe::Live(rec)
+                                if rec.sha256_hex == sha_hex && rec.payload_len == chunk.len() as u32 =>
+                            {
                                 hit = Some(e);
                             }
+                            DedupProbe::Uncertain => return Ok(None),
+                            _ => {}
                         }
                     }
                     if let Some(e) = hit {
@@ -288,7 +269,7 @@ pub fn try_fast_import_host_dir(
                 new_order.push(e);
                 e
             };
-            if is_overlay { *own_delta_map.entry(eid).or_insert(0) += 1; }
+            if is_overlay { *local_own.entry(eid).or_insert(0) += 1; *own_delta_map.entry(eid).or_insert(0) += 1; }
             blks.push((idx as u64, BlockRef { extent_id: eid, len: chunk.len() as u32, sha256_hex: sha_hex }));
         }
         let inode_id = match lookup_node(&br.tree, &format!("/{}", comps.join("/"))) {
@@ -298,6 +279,11 @@ pub fn try_fast_import_host_dir(
         file_entries.push(ImportDirFileEntry { comps: comps.clone(), inode_id, mode: fmode, size, blocks: blks });
     }
 
+    if !replaced_extents.is_empty() {
+        crate::fast_quota_merge::release_fast_import_replaced_extents(
+            is_overlay, &mut local_own, &mut own_delta_map, &mut refcount_delta_map, &replaced_extents,
+        );
+    }
     let mut sym_entries = Vec::with_capacity(symlinks.len());
     for (comps, target) in symlinks {
         let inode_id = next_ino;
@@ -310,7 +296,12 @@ pub fn try_fast_import_host_dir(
     let upserted_extents: Vec<ExtentRecord> = new_order.into_iter().filter_map(|e| new_extents.remove(&e)).collect();
     if let (Some(limit), Some(cur_excl)) = (state.branches[branch].meta.quota.max_exclusive_bytes, quota_excl_cur) {
         let add_excl: u64 = upserted_extents.iter().map(|r| r.payload_len as u64).sum();
-        let req = cur_excl.saturating_add(add_excl);
+        let Some(freed_excl) = crate::fast_quota_merge::compute_freed_solo_bytes_for_import(
+            &file, &sb, &hdr, &wal, &refcount_delta_map, &replaced_extents,
+        )? else {
+            return Ok(None);
+        };
+        let req = cur_excl.saturating_sub(freed_excl).saturating_add(add_excl);
         if req > limit {
             return Err(RafsError::QuotaExceeded { branch: branch.to_string(), limit, requested: req });
         }

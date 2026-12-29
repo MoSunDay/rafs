@@ -233,35 +233,40 @@ pub fn vol_import_host_dir(
     if !state.branches.contains_key(branch) {
         return Err(RafsError::NotFound(format!("branch '{branch}' not found")));
     }
-    // R4-BUG-04: Enforce guardrails and branch quota BEFORE writing any extents!
-    for (comps, _) in &dirs_to_create {
-        let pstr = format!("/{}", comps.join("/"));
-        enforce_guardrails(state, branch, GuardOp::Write, &pstr, None)?;
-    }
-    for pf in &prepared_files {
-        let pstr = format!("/{}", pf.comps.join("/"));
-        enforce_guardrails(state, branch, GuardOp::Write, &pstr, None)?;
-    }
-    for (comps, _) in &symlinks {
-        let pstr = format!("/{}", comps.join("/"));
-        enforce_guardrails(state, branch, GuardOp::Write, &pstr, None)?;
+    // R4-BUG-04 + R15-BUG-04: Enforce ancestor-segment guardrails and exact intermediate-dir inode quota!
+    let mut checked_guards = ahash::AHashSet::new();
+    for comps in dirs_to_create
+        .iter()
+        .map(|(c, _)| c)
+        .chain(prepared_files.iter().map(|pf| &pf.comps))
+        .chain(symlinks.iter().map(|(c, _)| c))
+    {
+        for d in 1..=comps.len() {
+            let sub = format!("/{}", comps[..d].join("/"));
+            if checked_guards.insert(sub.clone()) {
+                enforce_guardrails(state, branch, GuardOp::Write, &sub, None)?;
+            }
+        }
     }
     {
         let br_tree = state.branches[branch].tree.clone();
         let mut add_inodes = 0u64;
+        let mut new_dirs = ahash::AHashSet::new();
         for (comps, _) in &dirs_to_create {
-            let pstr = format!("/{}", comps.join("/"));
-            if lookup_node(&br_tree, &pstr).is_err() {
-                add_inodes += 1;
+            for d in 1..=comps.len() {
+                let sub = format!("/{}", comps[..d].join("/"));
+                if lookup_node(&br_tree, &sub).is_err() && new_dirs.insert(sub) {
+                    add_inodes += 1;
+                }
             }
         }
-        for pf in &prepared_files {
-            let pstr = format!("/{}", pf.comps.join("/"));
-            if lookup_node(&br_tree, &pstr).is_err() {
-                add_inodes += 1;
+        for comps in prepared_files.iter().map(|pf| &pf.comps).chain(symlinks.iter().map(|(c, _)| c)) {
+            for d in 1..comps.len() {
+                let sub = format!("/{}", comps[..d].join("/"));
+                if lookup_node(&br_tree, &sub).is_err() && new_dirs.insert(sub) {
+                    add_inodes += 1;
+                }
             }
-        }
-        for (comps, _) in &symlinks {
             let pstr = format!("/{}", comps.join("/"));
             if lookup_node(&br_tree, &pstr).is_err() {
                 add_inodes += 1;
@@ -270,14 +275,36 @@ pub fn vol_import_host_dir(
         let mut add_bytes = 0u64;
         if state.branches[branch].meta.quota.max_exclusive_bytes.is_some() {
             let mut seen_new = ahash::AHashSet::new();
+            let mut all_new_shas = ahash::AHashSet::new();
+            let mut replaced_cnts: ahash::AHashMap<rafs_core::ExtentId, u64> = ahash::AHashMap::new();
             for pf in &prepared_files {
+                let pstr = format!("/{}", pf.comps.join("/"));
+                if let Ok(old_n) = lookup_node(&br_tree, &pstr) {
+                    if old_n.nlink == 1 {
+                        if let NodeKind::File { blocks, .. } = &old_n.kind {
+                            for bref in blocks.values() {
+                                *replaced_cnts.entry(bref.extent_id).or_insert(0) += 1;
+                            }
+                        }
+                    }
+                }
                 for (chunk, (_, sha_hex, _)) in pf.data.chunks(BLOCK_SIZE).zip(pf.hashes.iter()) {
+                    all_new_shas.insert(sha_hex.as_str());
                     if dedup && (store.dedup_index.contains_key(sha_hex) || !seen_new.insert(sha_hex.as_str())) {
                         continue;
                     }
                     add_bytes = add_bytes.saturating_add(chunk.len() as u64);
                 }
             }
+            let mut freed_solo = 0u64;
+            for (eid, cnt) in replaced_cnts {
+                if let Some(ext) = store.extents.get(&eid) {
+                    if ext.refcount == cnt && !(dedup && all_new_shas.contains(ext.sha256_hex.as_str())) {
+                        freed_solo = freed_solo.saturating_add(ext.payload_len as u64);
+                    }
+                }
+            }
+            add_bytes = add_bytes.saturating_sub(freed_solo);
         }
         check_branch_quota(store, state, branch, add_bytes, add_inodes, Some(&prefix), None)?;
     }

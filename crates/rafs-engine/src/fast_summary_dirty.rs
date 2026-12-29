@@ -7,7 +7,7 @@ use crate::dedup_index_disk::bsearch_extent_record_on_disk;
 use crate::state::{MetaPolicyOp, StorageDelta, WalMutation};
 use crate::summary_wal::apply_wal_meta_to_summary;
 use crate::wal_codec::decode_wal_mutation;
-use ahash::AHashMap;
+use ahash::{AHashMap, AHashSet};
 use rafs_core::{
     compute_crc32c, now_ms, ExtentId, HealthState, RafsError, RafsResult, Superblock,
 };
@@ -80,8 +80,19 @@ pub(crate) struct ExactDirtyState<'a> {
     pub free_index: FreeSlotIndex,
     pub dedup_hits: u64,
     pub dedup_saved_bytes: u64,
+    pub init_eid: ExtentId,
     pub next_eid: ExtentId,
-    pub rc_uncertain_below: ExtentId,
+    pub rc_inc_uncertain_below: ExtentId,
+    pub rc_dec_uncertain_below: ExtentId,
+    pub rc_inc_uncertain_eids: AHashSet<ExtentId>,
+    pub pre_ckpt_full_snaps: AHashSet<String>,
+    pub pre_ckpt_full_snap_hashes: AHashMap<String, String>,
+    pub covering_pre_ckpt_snaps: AHashSet<String>,
+    pub post_ckpt_full_snaps: AHashMap<String, OwnExtentMap>,
+    pub post_ckpt_full_branches: AHashSet<String>,
+    pub full_branch_post_counts: AHashMap<String, OwnExtentMap>,
+    pub full_branch_post_unknown: AHashSet<String>,
+    pub pre_ckpt_rc_dec_seen: bool,
 }
 
 pub(crate) fn get_tracked_rec(
@@ -105,11 +116,14 @@ pub(crate) fn apply_tracked_rc_delta(
     delta: i64,
 ) -> RafsResult<bool> {
     if delta == 0 { return Ok(true); }
+    let inc_unc = eid < st.rc_inc_uncertain_below || st.rc_inc_uncertain_eids.contains(&eid);
     if delta < 0 {
-        if eid < st.rc_uncertain_below { return Ok(false); }
+        if eid < st.init_eid { st.pre_ckpt_rc_dec_seen = true; }
+        if eid < st.rc_dec_uncertain_below { return Ok(false); }
         let Some(Some(mut rec)) = get_tracked_rec(st, eid)? else { return Ok(false); };
         let sub = (-delta) as u64;
         if rec.refcount <= sub {
+            if inc_unc { return Ok(false); }
             st.live_extents = st.live_extents.saturating_sub(1);
             st.live_extent_bytes = st.live_extent_bytes.saturating_sub(rec.payload_len as u64);
             free_index_insert(&mut st.free_index, rec.offset, rec.alloc_len);
@@ -120,25 +134,35 @@ pub(crate) fn apply_tracked_rc_delta(
         }
         return Ok(true);
     }
-    if eid < st.rc_uncertain_below { return Ok(true); }
-    let Some(Some(mut rec)) = get_tracked_rec(st, eid)? else { return Ok(false); };
-    rec.refcount = rec.refcount.saturating_add(delta as u64);
-    st.tracked.insert(eid, Some(rec));
-    Ok(true)
+    if eid < st.rc_dec_uncertain_below { return Ok(true); }
+    if let Some(Some(mut rec)) = get_tracked_rec(st, eid)? {
+        rec.refcount = rec.refcount.saturating_add(delta as u64);
+        st.tracked.insert(eid, Some(rec));
+        return Ok(true);
+    }
+    Ok(inc_unc)
 }
 
 pub(crate) fn apply_tracked_storage_delta(
     st: &mut ExactDirtyState<'_>,
     d: &StorageDelta,
+    full_branch: Option<&str>,
 ) -> RafsResult<bool> {
     if !d.removed_extents.is_empty() && d.free_slots.is_none() {
         return Ok(false);
     }
+    let track_fb = full_branch.filter(|b| !st.full_branch_post_unknown.contains(*b));
+    let mut fb_deltas: Vec<(ExtentId, i64)> = Vec::new();
+    let mut fb_mark_unknown = false;
     for &eid in &d.removed_extents {
+        if eid < st.init_eid { st.pre_ckpt_rc_dec_seen = true; }
         let Some(opt) = get_tracked_rec(st, eid)? else { return Ok(false); };
         if let Some(rec) = opt {
             st.live_extents = st.live_extents.saturating_sub(1);
             st.live_extent_bytes = st.live_extent_bytes.saturating_sub(rec.payload_len as u64);
+            if track_fb.is_some() && eid >= st.init_eid {
+                fb_deltas.push((eid, -(rec.refcount as i64)));
+            }
         }
         st.tracked.insert(eid, None);
     }
@@ -149,6 +173,18 @@ pub(crate) fn apply_tracked_storage_delta(
         } else {
             None
         };
+        let prev_rc = prev.as_ref().map(|r| r.refcount).unwrap_or(0);
+        if rec.id < st.init_eid && rec.refcount < prev_rc {
+            st.pre_ckpt_rc_dec_seen = true;
+        }
+        if track_fb.is_some() && rec.id >= st.init_eid {
+            if prev.is_some() && (rec.id < st.rc_inc_uncertain_below || st.rc_inc_uncertain_eids.contains(&rec.id)) {
+                fb_mark_unknown = true;
+            } else {
+                let diff = rec.refcount as i64 - prev_rc as i64;
+                if diff != 0 { fb_deltas.push((rec.id, diff)); }
+            }
+        }
         if let Some(old) = prev {
             st.live_extents = st.live_extents.saturating_sub(1);
             st.live_extent_bytes = st.live_extent_bytes.saturating_sub(old.payload_len as u64);
@@ -159,6 +195,17 @@ pub(crate) fn apply_tracked_storage_delta(
     }
     for &(eid, rd) in &d.refcount_deltas {
         if !apply_tracked_rc_delta(st, eid, rd)? { return Ok(false); }
+        if track_fb.is_some() && eid >= st.init_eid && rd != 0 {
+            fb_deltas.push((eid, rd));
+        }
+    }
+    if let Some(bname) = track_fb {
+        if fb_mark_unknown {
+            st.full_branch_post_unknown.insert(bname.to_string());
+        } else if !fb_deltas.is_empty() {
+            let counts = st.full_branch_post_counts.entry(bname.to_string()).or_default();
+            apply_own_delta_map(counts, &fb_deltas);
+        }
     }
     if let Some(ref slots) = d.free_slots {
         st.free_index = free_index_from_slots(slots);
@@ -194,7 +241,17 @@ pub(crate) fn apply_ov_snap_create(
         if !apply_own_rc_vec(st, own, 1)? { return Ok(false); }
         sn_ov.insert(snap_name.to_string(), (ov.clone(), own.clone()));
     } else {
-        st.rc_uncertain_below = st.rc_uncertain_below.max(st.next_eid);
+        if st.full_branch_post_unknown.contains(src_branch) {
+            st.rc_inc_uncertain_below = st.rc_inc_uncertain_below.max(st.next_eid);
+        } else {
+            st.rc_inc_uncertain_below = st.rc_inc_uncertain_below.max(st.init_eid);
+            let post_own = st.full_branch_post_counts.get(src_branch).cloned().unwrap_or_default();
+            if !apply_own_rc_vec(st, &post_own, 1)? { return Ok(false); }
+            if post_own.is_empty() {
+                st.pre_ckpt_full_snaps.insert(snap_name.to_string());
+            }
+            st.post_ckpt_full_snaps.insert(snap_name.to_string(), post_own);
+        }
         sn_ov.insert(snap_name.to_string(), (None, OwnExtentMap::new()));
     }
     Ok(true)
@@ -208,13 +265,15 @@ pub(crate) fn apply_ov_fork(
     br_name: &str,
 ) -> RafsResult<bool> {
     let Some((ov, own)) = sn_ov.get(src_ref) else {
-        st.rc_uncertain_below = st.rc_uncertain_below.max(st.next_eid);
+        st.rc_inc_uncertain_below = st.rc_inc_uncertain_below.max(st.next_eid);
+        st.full_branch_post_unknown.insert(br_name.to_string());
         br_ov.insert(br_name.to_string(), (None, OwnExtentMap::new()));
         return Ok(true);
     };
     if let Some(root) = ov {
         if !sn_ov.contains_key(root) {
-            st.rc_uncertain_below = st.rc_uncertain_below.max(st.next_eid);
+            st.rc_inc_uncertain_below = st.rc_inc_uncertain_below.max(st.next_eid);
+            st.full_branch_post_unknown.insert(br_name.to_string());
             br_ov.insert(br_name.to_string(), (None, OwnExtentMap::new()));
             return Ok(true);
         }
@@ -237,21 +296,27 @@ pub(crate) fn step_exact_dirty_wal(
         | WalMutation::ApplyNode { branch, storage_delta, own_extents_delta, .. }
         | WalMutation::RenamePath { branch, storage_delta, own_extents_delta, .. }
         | WalMutation::Hardlink { branch, storage_delta, own_extents_delta, .. } => {
-            let d_ok = match storage_delta { Some(d) => apply_tracked_storage_delta(st, d)?, None => true };
-            if d_ok && !own_extents_delta.is_empty() {
-                if let Some((Some(_), own)) = br_ov.get_mut(branch) { apply_own_delta_map(own, own_extents_delta); }
+            let fb = br_ov.get(branch).filter(|(ov, _)| ov.is_none()).map(|_| branch.as_str());
+            let d_ok = match storage_delta { Some(d) => apply_tracked_storage_delta(st, d, fb)?, None => true };
+            if d_ok {
+                if let Some((Some(_), own)) = br_ov.get_mut(branch) {
+                    if !own_extents_delta.is_empty() { apply_own_delta_map(own, own_extents_delta); }
+                }
             }
             Ok(d_ok)
         }
         WalMutation::ImportDirBatch(op) => {
-            let d_ok = match &op.storage_delta { Some(d) => apply_tracked_storage_delta(st, d)?, None => true };
-            if d_ok && !op.own_extents_delta.is_empty() {
-                if let Some((Some(_), own)) = br_ov.get_mut(&op.branch) { apply_own_delta_map(own, &op.own_extents_delta); }
+            let fb = br_ov.get(&op.branch).filter(|(ov, _)| ov.is_none()).map(|_| op.branch.as_str());
+            let d_ok = match &op.storage_delta { Some(d) => apply_tracked_storage_delta(st, d, fb)?, None => true };
+            if d_ok {
+                if let Some((Some(_), own)) = br_ov.get_mut(&op.branch) {
+                    if !op.own_extents_delta.is_empty() { apply_own_delta_map(own, &op.own_extents_delta); }
+                }
             }
             Ok(d_ok)
         }
         WalMutation::ImportDelta3(op) => {
-            let d_ok = match &op.storage_delta { Some(d) => apply_tracked_storage_delta(st, d)?, None => true };
+            let d_ok = match &op.storage_delta { Some(d) => apply_tracked_storage_delta(st, d, None)?, None => true };
             if d_ok {
                 let own: OwnExtentMap = op.own_extents.iter().copied().filter(|&(_, c)| c > 0).collect();
                 let pair = (Some(op.base_snap_name.clone()), own);
@@ -269,10 +334,9 @@ pub(crate) fn step_exact_dirty_wal(
         WalMutation::ForkBranch { source_ref, meta, .. } => {
             apply_ov_fork(st, sn_ov, br_ov, source_ref, &meta.name)
         }
-        WalMutation::DeleteBranch { name, .. } => match br_ov.remove(name) {
-            Some((Some(_), own)) => apply_own_rc_vec(st, &own, -1),
-            _ => Ok(false),
-        },
+        WalMutation::DeleteBranch { name, .. } => {
+            crate::fast_full_cancel::try_cancel_delete_full_branch_dirty(st, br_ov, name)
+        }
         WalMutation::SetNodeMeta { .. } => Ok(true),
         WalMutation::MetaPolicy { op, .. } => match op {
             MetaPolicyOp::SetSnapshotPin { .. }
@@ -295,13 +359,18 @@ pub(crate) fn step_exact_dirty_wal(
                 apply_ov_fork(st, sn_ov, br_ov, base_snap_name, name)
             }
             MetaPolicyOp::DeleteSnapshot { name, .. } => {
-                let has_dep = br_ov.values().any(|(b, _)| b.as_deref() == Some(name.as_str()))
-                    || sn_ov.values().any(|(b, _)| b.as_deref() == Some(name.as_str()));
-                if has_dep { return Ok(false); }
-                match sn_ov.remove(name) {
-                    Some((Some(_), own)) => apply_own_rc_vec(st, &own, -1),
-                    _ => Ok(false),
-                }
+                crate::fast_full_cancel::try_cancel_delete_full_snap_dirty(st, br_ov, sn_ov, name)
+            }
+            MetaPolicyOp::PromoteBranch(op) => {
+                crate::fast_full_cancel::step_exact_dirty_promote(st, br_ov, sn_ov, op)
+            }
+            MetaPolicyOp::MergeBranch(op) => {
+                crate::fast_full_cancel::step_exact_dirty_merge(st, br_ov, sn_ov, op)
+            }
+            MetaPolicyOp::RollbackBranch { branch, target_snapshot, safety_snap_name, .. } => {
+                crate::fast_rollback_chain::step_exact_dirty_rollback(
+                    st, br_ov, sn_ov, branch, target_snapshot, safety_snap_name,
+                )
             }
             _ => Ok(false),
         },
@@ -329,9 +398,16 @@ pub(crate) fn try_open_volume_summary_exact_dirty(
         br_ov.insert(k.clone(), (v.overlay_base_snap, v.own_extents.into_iter().collect()));
         branches.insert(k, v.meta);
     }
+    let covering_pre_ckpt_snaps = crate::fast_full_cancel::collect_covering_pre_ckpt_snaps(&tail.snapshots, hdr.extent_count);
     let mut sn_ov: AHashMap<String, (Option<String>, OwnExtentMap)> = AHashMap::new();
+    let mut pre_ckpt_full_snaps: AHashSet<String> = AHashSet::new();
+    let mut pre_ckpt_full_snap_hashes: AHashMap<String, String> = AHashMap::new();
     let mut snapshots = BTreeMap::new();
     for (k, v) in tail.snapshots {
+        if v.overlay_base_snap.is_none() {
+            pre_ckpt_full_snaps.insert(k.clone());
+            pre_ckpt_full_snap_hashes.insert(k.clone(), v.meta.root_hash.clone());
+        }
         sn_ov.insert(k.clone(), (v.overlay_base_snap, v.own_extents.into_iter().collect()));
         snapshots.insert(k, v.meta);
     }
@@ -340,7 +416,11 @@ pub(crate) fn try_open_volume_summary_exact_dirty(
         tracked: AHashMap::new(), live_extents: hdr.extent_count as usize,
         live_extent_bytes: hdr.live_extent_bytes, free_index: free_index_from_slots(&tail.free_slots),
         dedup_hits: tail.dedup_hits, dedup_saved_bytes: tail.dedup_saved_bytes,
-        next_eid: tail.next_extent_id, rc_uncertain_below: 0,
+        init_eid: tail.next_extent_id, next_eid: tail.next_extent_id,
+        rc_inc_uncertain_below: 0, rc_dec_uncertain_below: 0,
+        rc_inc_uncertain_eids: AHashSet::new(), pre_ckpt_full_snaps, pre_ckpt_full_snap_hashes, covering_pre_ckpt_snaps,
+        post_ckpt_full_snaps: AHashMap::new(), post_ckpt_full_branches: AHashSet::new(), full_branch_post_counts: AHashMap::new(),
+        full_branch_post_unknown: AHashSet::new(), pre_ckpt_rc_dec_seen: false,
     };
     let mut summary = VolumeSummary {
         superblock: sb.clone(), recovery: report, health, branches, snapshots,

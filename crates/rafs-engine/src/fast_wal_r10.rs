@@ -23,6 +23,7 @@ pub(crate) struct FastTreeWalCtx {
     pub file: File,
     pub sb: Superblock,
     pub state: VolumeState,
+    pub buf: Vec<u8>,
     pub blk_slices: BlkSliceMap,
     pub wal_cursor: u64,
     pub next_tx_id: u64,
@@ -67,6 +68,7 @@ pub(crate) fn load_fast_tree_wal_ctx(path: &Path, keep_slices: bool) -> RafsResu
         file,
         sb,
         state,
+        buf,
         blk_slices,
         wal_cursor: scan.valid_end_offset,
         next_tx_id: max_tx_id.saturating_add(1),
@@ -110,12 +112,10 @@ pub fn try_fast_clone_file(
     let br = ctx.state.branches.get(branch).unwrap();
     let src_node = lookup_node(&br.tree, &src_norm)?;
     let NodeKind::File { size, blocks, content_hash } = &src_node.kind else {
-        return Err(RafsError::IsADirectory(format!(
-            "reflink source '{src_norm}' is not a regular file"
-        )));
+        return Err(crate::fast_bugfix_r18::non_file_kind_err(&src_node.kind, &src_norm));
     };
-    let shared_blocks = if let Some(&(_, cnt)) = ctx.blk_slices.get(&Arc::as_ptr(&src_node)) {
-        cnt as usize
+    let shared_blocks = if let Some(lref) = ctx.blk_slices.get(&Arc::as_ptr(&src_node)) {
+        crate::fast_large_delta::lazy_exact_block_count(&ctx.buf, lref)?
     } else if !blocks.is_empty() {
         blocks.len()
     } else if *size == 0 {
@@ -236,21 +236,20 @@ pub fn try_fast_promote_branch(
     if source_branch == target_branch {
         return Err(RafsError::InvalidArgument("source and target branches must differ".into()));
     }
-    let Some(mut ctx) = load_fast_tree_wal_ctx(path, false)? else { return Ok(None); };
-    if !ctx.state.branches.contains_key(source_branch) || !ctx.state.branches.contains_key(target_branch) {
+    let Some(mut q) = crate::fast_quota_full::load_fast_quota_tree_wal(path, &[source_branch, target_branch])? else {
+        return Ok(None);
+    };
+    if !q.ctx.state.branches.contains_key(source_branch) || !q.ctx.state.branches.contains_key(target_branch) {
         return Ok(None);
     }
-    if ctx.state.branches[target_branch].meta.quota.max_exclusive_bytes.is_some() {
-        return Ok(None);
-    }
-    let target_tree = ctx.state.branches[target_branch].tree.clone();
-    let src_tree = ctx.state.branches[source_branch].tree.clone();
+    let target_tree = q.ctx.state.branches[target_branch].tree.clone();
+    let src_tree = q.ctx.state.branches[source_branch].tree.clone();
     let promo_diff = diff_trees(target_branch, &target_tree, source_branch, &src_tree);
     for entry in &promo_diff.entries {
         let gop = if entry.kind == DiffKind::Deleted { GuardOp::Delete } else { GuardOp::Write };
-        enforce_guardrails(&mut ctx.state, target_branch, gop, &entry.path, agent_id.clone())?;
+        enforce_guardrails(&mut q.ctx.state, target_branch, gop, &entry.path, agent_id.clone())?;
     }
-    if let Some(max_inodes) = ctx.state.branches[target_branch].meta.quota.max_inodes {
+    if let Some(max_inodes) = q.ctx.state.branches[target_branch].meta.quota.max_inodes {
         let src_inodes = count_tree_inodes(&src_tree.root);
         if src_inodes > max_inodes {
             return Err(RafsError::QuotaExceeded {
@@ -258,6 +257,16 @@ pub fn try_fast_promote_branch(
             });
         }
     }
+    if let Some(max_bytes) = q.ctx.state.branches[target_branch].meta.quota.max_exclusive_bytes {
+        if crate::fast_quota_full::check_fast_promote_exclusive_quota(
+            &q, source_branch, target_branch, max_bytes,
+        )?
+        .is_none()
+        {
+            return Ok(None);
+        }
+    }
+    let ctx = q.ctx;
     let ts = now_ms();
     let safety_name = format!("safety-promote-{target_branch}-{}", ctx.state.next_snapshot_seq);
     if ctx.state.snapshots.contains_key(&safety_name) || ctx.state.branches.contains_key(&safety_name) {
@@ -305,14 +314,13 @@ pub fn try_fast_merge_branches(
     if source_branch == target_branch {
         return Err(RafsError::InvalidArgument("cannot merge a branch into itself".into()));
     }
-    let Some(mut ctx) = load_fast_tree_wal_ctx(path, false)? else { return Ok(None); };
-    if !ctx.state.branches.contains_key(source_branch) || !ctx.state.branches.contains_key(target_branch) {
+    let Some(mut q) = crate::fast_quota_full::load_fast_quota_tree_wal(path, &[source_branch, target_branch])? else {
+        return Ok(None);
+    };
+    if !q.ctx.state.branches.contains_key(source_branch) || !q.ctx.state.branches.contains_key(target_branch) {
         return Ok(None);
     }
-    if ctx.state.branches[target_branch].meta.quota.max_exclusive_bytes.is_some() {
-        return Ok(None);
-    }
-    let plan = compute_merge_plan(&ctx.state, source_branch, target_branch, strategy)?;
+    let plan = compute_merge_plan(&q.ctx.state, source_branch, target_branch, strategy)?;
     let lca_seq = plan.lca_seq;
     let conflicts = plan.conflicts.clone();
     if !conflicts.is_empty() && strategy == MergeStrategy::Abort {
@@ -330,11 +338,11 @@ pub fn try_fast_merge_branches(
     }
     for entry in plan.adds_mods.iter().chain(plan.dels.iter()) {
         let gop = if entry.kind == DiffKind::Deleted { GuardOp::Delete } else { GuardOp::Write };
-        enforce_guardrails(&mut ctx.state, target_branch, gop, &entry.path, agent_id.clone())?;
+        enforce_guardrails(&mut q.ctx.state, target_branch, gop, &entry.path, agent_id.clone())?;
     }
     let ts = now_ms();
     let (merged, applied_paths) = apply_merge_plan_to_tree(&plan, ts)?;
-    if let Some(max_inodes) = ctx.state.branches[target_branch].meta.quota.max_inodes {
+    if let Some(max_inodes) = q.ctx.state.branches[target_branch].meta.quota.max_inodes {
         let merged_inodes = count_tree_inodes(&merged.root);
         if merged_inodes > max_inodes {
             return Err(RafsError::QuotaExceeded {
@@ -342,6 +350,16 @@ pub fn try_fast_merge_branches(
             });
         }
     }
+    if let Some(max_bytes) = q.ctx.state.branches[target_branch].meta.quota.max_exclusive_bytes {
+        if crate::fast_quota_full::check_fast_merge_exclusive_quota(
+            &q, source_branch, target_branch, &merged.root, max_bytes,
+        )?
+        .is_none()
+        {
+            return Ok(None);
+        }
+    }
+    let ctx = q.ctx;
     let safety_name = format!("safety-merge-{target_branch}-{}", ctx.state.next_snapshot_seq);
     if ctx.state.snapshots.contains_key(&safety_name) || ctx.state.branches.contains_key(&safety_name) {
         return Err(RafsError::AlreadyExists(format!("ref '{safety_name}' already exists")));

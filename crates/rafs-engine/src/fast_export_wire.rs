@@ -64,15 +64,33 @@ pub(crate) fn for_each_file_block(
     let NodeKind::File { blocks, .. } = &node.kind else {
         return Ok(());
     };
-    if let Some(&(sl_off, sl_cnt)) = slices.get(&Arc::as_ptr(node)) {
-        let mut p = sl_off;
-        for _ in 0..sl_cnt {
-            let blk_idx = u64::from_le_bytes(buf[p..p + 8].try_into().unwrap());
-            let eid = u64::from_le_bytes(buf[p + 8..p + 16].try_into().unwrap());
-            let len = u32::from_le_bytes(buf[p + 16..p + 20].try_into().unwrap());
-            p += 20;
-            let sha = lookup_extent_sha32(ext, eid)?;
-            f(blk_idx, eid, len, sha);
+    if let Some(lref) = slices.get(&Arc::as_ptr(node)) {
+        match lref {
+            crate::fast_large_delta::LazyBlockRef::Slice(sl_off, sl_cnt) => {
+                let mut p = *sl_off;
+                for _ in 0..*sl_cnt {
+                    let blk_idx = u64::from_le_bytes(buf[p..p + 8].try_into().unwrap());
+                    let eid = u64::from_le_bytes(buf[p + 8..p + 16].try_into().unwrap());
+                    let len = u32::from_le_bytes(buf[p + 16..p + 20].try_into().unwrap());
+                    p += 20;
+                    let sha = lookup_extent_sha32(ext, eid)?;
+                    f(blk_idx, eid, len, sha);
+                }
+            }
+            crate::fast_large_delta::LazyBlockRef::Overlay(ov) => {
+                crate::fast_large_delta::for_each_overlay_block_sorted(
+                    buf,
+                    ov,
+                    |blk_idx, eid, len, sha_opt| -> RafsResult<()> {
+                        let sha = match sha_opt {
+                            Some(h) if h.len() == 64 => hex_to_hash(h)?,
+                            _ => lookup_extent_sha32(ext, eid)?,
+                        };
+                        f(blk_idx, eid, len, sha);
+                        Ok(())
+                    },
+                )?;
+            }
         }
     } else {
         for (&blk_idx, bref) in blocks {
@@ -162,6 +180,8 @@ pub(crate) fn encode_tree_v3_delta(
 ) -> RafsResult<()> {
     let mut base_idx: AHashMap<&str, Option<&Arc<FsNode>>> = AHashMap::new();
     index_base_nodes(&base_tree.root, &mut base_idx);
+    let mut base_slice_idx: AHashMap<(usize, u32), (&Arc<FsNode>, &str)> = AHashMap::new();
+    crate::fast_delta_r18::build_base_slice_hash_index_r18(&base_tree.root, &base_idx, slices, &mut base_slice_idx);
     let mut seen = AHashMap::new();
     let mut ordered = Vec::new();
     let root_idx = collect_postorder_v3(&target_tree.root, &base_idx, &mut seen, &mut ordered);
@@ -175,6 +195,11 @@ pub(crate) fn encode_tree_v3_delta(
                 push_hash32(out, h)?;
             }
             DeltaNode::Inline(node, children) => {
+                if crate::fast_delta_r18::try_encode_file_block_patch_r18(
+                    out, node, buf, slices, &base_slice_idx, ext,
+                )? {
+                    continue;
+                }
                 out.push(0);
                 push_hash32(out, &node.tree_hash)?;
                 push_u64(out, node.inode_id);
@@ -194,18 +219,39 @@ pub(crate) fn encode_tree_v3_delta(
                         out.push(0);
                         push_u64(out, *size);
                         push_hash32(out, content_hash)?;
-                        if let Some(&(sl_off, sl_cnt)) = slices.get(&Arc::as_ptr(node)) {
-                            push_u32(out, sl_cnt);
-                            let mut p = sl_off;
-                            for _ in 0..sl_cnt {
-                                let blk_idx = u64::from_le_bytes(buf[p..p + 8].try_into().unwrap());
-                                let eid = u64::from_le_bytes(buf[p + 8..p + 16].try_into().unwrap());
-                                let len = u32::from_le_bytes(buf[p + 16..p + 20].try_into().unwrap());
-                                p += 20;
-                                let sha = lookup_extent_sha32(ext, eid)?;
-                                push_u64(out, blk_idx);
-                                push_u32(out, len);
-                                out.extend_from_slice(&sha);
+                        if let Some(lref) = slices.get(&Arc::as_ptr(node)) {
+                            let cnt = crate::fast_large_delta::lazy_exact_block_count(buf, lref)? as u32;
+                            push_u32(out, cnt);
+                            match lref {
+                                crate::fast_large_delta::LazyBlockRef::Slice(sl_off, sl_cnt) => {
+                                    let mut p = *sl_off;
+                                    for _ in 0..*sl_cnt {
+                                        let blk_idx = u64::from_le_bytes(buf[p..p + 8].try_into().unwrap());
+                                        let eid = u64::from_le_bytes(buf[p + 8..p + 16].try_into().unwrap());
+                                        let len = u32::from_le_bytes(buf[p + 16..p + 20].try_into().unwrap());
+                                        p += 20;
+                                        let sha = lookup_extent_sha32(ext, eid)?;
+                                        push_u64(out, blk_idx);
+                                        push_u32(out, len);
+                                        out.extend_from_slice(&sha);
+                                    }
+                                }
+                                crate::fast_large_delta::LazyBlockRef::Overlay(ov) => {
+                                    crate::fast_large_delta::for_each_overlay_block_sorted(
+                                        buf,
+                                        ov,
+                                        |blk_idx, eid, len, sha_opt| -> RafsResult<()> {
+                                            let sha = match sha_opt {
+                                                Some(h) if h.len() == 64 => hex_to_hash(h)?,
+                                                _ => lookup_extent_sha32(ext, eid)?,
+                                            };
+                                            push_u64(out, blk_idx);
+                                            push_u32(out, len);
+                                            out.extend_from_slice(&sha);
+                                            Ok(())
+                                        },
+                                    )?;
+                                }
                             }
                         } else {
                             push_u32(out, blocks.len() as u32);
@@ -254,14 +300,15 @@ pub(crate) fn decode_tree_v3(
     pos: &mut usize,
     base_root: &Arc<FsNode>,
 ) -> RafsResult<FsTree> {
-    Ok(decode_tree_v3_with_inline(buf, pos, base_root)?.0)
+    Ok(decode_tree_v3_with_patches(buf, pos, base_root, true)?.0)
 }
 
-pub(crate) fn decode_tree_v3_with_inline(
+pub(crate) fn decode_tree_v3_with_patches(
     buf: &[u8],
     pos: &mut usize,
     base_root: &Arc<FsNode>,
-) -> RafsResult<(FsTree, AHashSet<*const FsNode>)> {
+    hydrate_from_base: bool,
+) -> RafsResult<(FsTree, AHashSet<*const FsNode>, crate::fast_delta_patch::PatchedFileMap)> {
     let mut base_by_hash: AHashMap<String, Arc<FsNode>> = AHashMap::new();
     collect_base_owned_index(base_root, &mut base_by_hash);
     let next_inode_id = read_u64(buf, pos)?;
@@ -269,6 +316,7 @@ pub(crate) fn decode_tree_v3_with_inline(
     let count = read_u32(buf, pos)? as usize;
     let mut nodes: Vec<Arc<FsNode>> = Vec::with_capacity(count);
     let mut inline_ptrs: AHashSet<*const FsNode> = AHashSet::new();
+    let mut patched_map = crate::fast_delta_patch::PatchedFileMap::new();
     for _ in 0..count {
         match read_u8(buf, pos)? {
             1 => {
@@ -331,11 +379,18 @@ pub(crate) fn decode_tree_v3_with_inline(
                 inline_ptrs.insert(Arc::as_ptr(&arc));
                 nodes.push(arc);
             }
+            crate::fast_delta_patch::DELTA3_TAG_FILE_BLOCK_PATCH => {
+                let arc = crate::fast_delta_patch::decode_file_block_patch(
+                    buf, pos, &base_by_hash, hydrate_from_base, &mut patched_map,
+                )?;
+                inline_ptrs.insert(Arc::as_ptr(&arc));
+                nodes.push(arc);
+            }
             x => return Err(RafsError::Corruption(format!("unknown delta3 entry tag {x}"))),
         }
     }
     let root = nodes
         .get(root_idx)
         .ok_or_else(|| RafsError::Corruption("delta3 root_idx out of bounds".into()))?;
-    Ok((FsTree { root: Arc::clone(root), next_inode_id }, inline_ptrs))
+    Ok((FsTree { root: Arc::clone(root), next_inode_id }, inline_ptrs, patched_map))
 }

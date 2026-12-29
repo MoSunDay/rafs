@@ -1,20 +1,19 @@
 use crate::bin_codec::{RBIN3_FLAG_EXTENTS_SORTED, RBIN3_HEADER_SIZE};
 use crate::bin_wire::{read_hash32_hex, read_string, read_u32, read_u8, take};
 use crate::dedup_index_disk::{
-    lookup_dedup_sha256_on_disk, replay_wal_for_fast_write, resolve_live_extent,
-    RBIN3_FLAG_DEDUP_INDEX,
+    lookup_dedup_sha256_on_disk, probe_live_extent_for_dedup, replay_wal_for_fast_write,
+    DedupProbe, RBIN3_FLAG_DEDUP_INDEX,
 };
-use crate::fast_export_wire::{decode_tree_v3_with_inline, TRANSFER_V3_MAGIC};
+use crate::fast_export_wire::{decode_tree_v3_with_patches, TRANSFER_V3_MAGIC};
 use crate::state::{open_volume_image, StorageDelta, WalMutation};
 use crate::transfer::{import_stream, ImportReport};
 use crate::tree::count_tree_inodes;
 use crate::tree_reader::read_rbin3_trees_with_head;
 use crate::wal_codec::encode_wal_mutation;
 use crate::wal_replay_r12::{
-    any_ref_has_hash, collect_inline_block_counts, find_full_base_snap_by_hash,
-    rebind_delta3_inline_tree, ImportDelta3WalOp,
+    any_ref_has_hash, find_full_base_snap_by_hash, ImportDelta3WalOp,
 };
-use ahash::AHashMap;
+use ahash::{AHashMap, AHashSet};
 use rafs_core::{
     compute_crc32c, compute_sha256, encode_extent_header, hash_to_hex, hex_to_hash, now_ms,
     validate_ref_name, AuditEvent, AuditOp, BranchMeta, ExtentHeader, ExtentId, Hash32,
@@ -77,10 +76,10 @@ pub fn try_fast_import_stream_v3(
     else {
         return Ok(None);
     };
-    if !matches!(state.health, HealthState::Healthy) || !state.dedup_enabled {
+    if !matches!(state.health, HealthState::Healthy) || (hdr.flags & RBIN3_FLAG_EXTENTS_SORTED) == 0 {
         return Ok(None);
     }
-    if (hdr.flags & RBIN3_FLAG_DEDUP_INDEX) == 0 || (hdr.flags & RBIN3_FLAG_EXTENTS_SORTED) == 0 {
+    if state.dedup_enabled && (hdr.flags & RBIN3_FLAG_DEDUP_INDEX) == 0 {
         return Ok(None);
     }
     let Some(mut wal) = replay_wal_for_fast_write(
@@ -100,7 +99,7 @@ pub fn try_fast_import_stream_v3(
         return Ok(None);
     };
 
-    let (tree, inline_ptrs) = decode_tree_v3_with_inline(mbuf, &mut pos, &base_root)?;
+    let (tree, inline_ptrs, patched_map) = decode_tree_v3_with_patches(mbuf, &mut pos, &base_root, false)?;
     let tree_delta_bytes = mbuf[tree_delta_start..pos].to_vec();
     if tree_delta_bytes.len() > MAX_FAST_IMPORT_DELTA_BYTES {
         return Ok(None);
@@ -152,8 +151,8 @@ pub fn try_fast_import_stream_v3(
     };
 
     let mut inline_blocks: AHashMap<String, (u32, u64)> = AHashMap::new();
-    collect_inline_block_counts(&tree.root, &inline_ptrs, &mut inline_blocks)?;
-    let empty_local: AHashMap<ExtentId, Option<ExtentRecord>> = AHashMap::new();
+    crate::fast_delta_patch::collect_inline_or_patched_block_counts(&tree.root, &inline_ptrs, &patched_map, &mut inline_blocks)?;
+
     let mut payload_by_sha: AHashMap<String, (Hash32, u32, &[u8])> = AHashMap::with_capacity(verified.len());
     for (sha, sha_hex, crc, slice) in verified {
         payload_by_sha.entry(sha_hex).or_insert((sha, crc, slice));
@@ -167,27 +166,75 @@ pub fn try_fast_import_stream_v3(
     let first_off = align_up(wal.next_off, EXTENT_ALIGN);
     let mut batch_buf: Vec<u8> = Vec::new();
 
-    for (sha_hex, &(expected_len, ref_cnt)) in &inline_blocks {
-        let sha = hex_to_hash(sha_hex)?;
-        let cand_eid = match wal.wal_dedup.get(sha_hex) {
-            Some(&eid) => Some(eid),
-            None => lookup_dedup_sha256_on_disk(&file, &sb, &hdr, &sha)?,
-        };
-        let mut existing_hit = None;
-        if let Some(eid) = cand_eid {
-            if let Some(rec) = resolve_live_extent(&file, &sb, &hdr, eid, &empty_local, &wal.wal_extents)? {
-                if rec.refcount > 0 && rec.sha256_hex == *sha_hex && rec.payload_len == expected_len {
-                    existing_hit = Some(eid);
+    let mut nodedup_reused: AHashMap<String, ExtentId> = AHashMap::new();
+    if !state.dedup_enabled {
+        let mut missing_shas: AHashSet<Hash32> = AHashSet::new();
+        for (sha_hex, &(expected_len, _)) in &inline_blocks {
+            if !payload_by_sha.contains_key(sha_hex) {
+                if let Some(&eid) = wal.wal_dedup.get(sha_hex) {
+                    match probe_live_extent_for_dedup(&file, &sb, &hdr, eid, &wal)? {
+                        DedupProbe::Live(rec) if rec.sha256_hex == *sha_hex && rec.payload_len == expected_len => {
+                            nodedup_reused.insert(sha_hex.clone(), eid);
+                            continue;
+                        }
+                        DedupProbe::Uncertain => return Ok(None),
+                        _ => {}
+                    }
+                }
+                missing_shas.insert(hex_to_hash(sha_hex)?);
+            }
+        }
+        if !missing_shas.is_empty() {
+            for (eid, sha, plen, _) in crate::fast_export::scan_rbin3_extents_by_shas(&file, &sb, &hdr, &missing_shas)? {
+                let sh = hash_to_hex(&sha);
+                if nodedup_reused.contains_key(&sh) { continue; }
+                let Some(&(expected_len, _)) = inline_blocks.get(&sh) else { continue; };
+                if plen != expected_len { continue; }
+                match probe_live_extent_for_dedup(&file, &sb, &hdr, eid, &wal)? {
+                    DedupProbe::Live(rec) if rec.sha256_hex == sh && rec.payload_len == expected_len => {
+                        nodedup_reused.insert(sh, eid);
+                    }
+                    DedupProbe::Uncertain => return Ok(None),
+                    _ => {}
                 }
             }
         }
+    }
+
+    for (sha_hex, &(expected_len, ref_cnt)) in &inline_blocks {
+        let existing_hit = if state.dedup_enabled {
+            let sha = hex_to_hash(sha_hex)?;
+            let cand_eid = match wal.wal_dedup.get(sha_hex) {
+                Some(&eid) => Some(eid),
+                None => lookup_dedup_sha256_on_disk(&file, &sb, &hdr, &sha)?,
+            };
+            let mut hit = None;
+            if let Some(eid) = cand_eid {
+                match probe_live_extent_for_dedup(&file, &sb, &hdr, eid, &wal)? {
+                    DedupProbe::Live(rec) if rec.sha256_hex == *sha_hex && rec.payload_len == expected_len => {
+                        hit = Some(eid);
+                    }
+                    DedupProbe::Uncertain => return Ok(None),
+                    _ => {}
+                }
+            }
+            hit
+        } else if payload_by_sha.contains_key(sha_hex) {
+            None
+        } else {
+            nodedup_reused.get(sha_hex).copied()
+        };
         let eid = if let Some(eid) = existing_hit {
             *refcount_delta_map.entry(eid).or_insert(0) += ref_cnt as i64;
             if payload_by_sha.contains_key(sha_hex) {
-                wal.dedup_hits = wal.dedup_hits.saturating_add(1);
-                wal.dedup_saved = wal.dedup_saved.saturating_add(expected_len as u64);
+                if state.dedup_enabled {
+                    wal.dedup_hits = wal.dedup_hits.saturating_add(1);
+                    wal.dedup_saved = wal.dedup_saved.saturating_add(expected_len as u64);
+                }
+                reused_cnt += 1;
+            } else {
+                reused_cnt += ref_cnt as usize;
             }
-            reused_cnt += 1;
             eid
         } else if let Some(&(psha, crc, slice)) = payload_by_sha.get(sha_hex) {
             if slice.len() as u32 != expected_len {
@@ -216,7 +263,7 @@ pub fn try_fast_import_stream_v3(
         *own_extents.entry(eid).or_insert(0) += ref_cnt;
     }
 
-    let rebound_root = rebind_delta3_inline_tree(&tree.root, &inline_ptrs, &bindings, true)?;
+    let Some(rebound_root) = crate::fast_delta_patch::rebind_and_verify_delta3_fast(&tree.root, &inline_ptrs, &patched_map, &bindings, &file, &sb, &hdr, &buf, &blk_slices)? else { return Ok(None); };
     if rebound_root.tree_hash != target_root_hash {
         return Err(RafsError::Corruption(format!(
             "imported delta3 tree failed Merkle check: target={} actual={}", target_root_hash, rebound_root.tree_hash

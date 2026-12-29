@@ -67,9 +67,9 @@ fn cli_e2e_small_wal_rollover_and_multigen_compaction() {
 
     // 55+ mixed CLI operations (large writes + overwrites + forks + snapshots + dirty retention)
     let tmp_blob = dir.path().join("iter.bin");
-    for i in 0..24u8 {
+    for i in 0..48u8 {
         // 48 KiB unique payload each round -> pushes > 1 MiB WAL metadata + extents across generations
-        let payload = make_block(i.wrapping_add(10), 12);
+        let payload = make_block(i.wrapping_add(10), 112);
         fs::write(&tmp_blob, &payload).unwrap();
         let bname = format!("ag_{i}");
         rafs_json(&["--volume", v, "--json", "branch", "fork", "s_base", &bname]);
@@ -121,9 +121,9 @@ fn cli_e2e_small_wal_rollover_and_multigen_compaction() {
     assert!(file_len < 6 * 1024 * 1024, "unexpected unbounded file bloat: {file_len} bytes");
     let got_base = rafs_ok_bytes(&["--volume", v, "read", "--ref", "main", "--path", "/base.bin"]);
     assert_eq!(got_base, seed_bytes);
-    let got_last = rafs_ok_bytes(&["--volume", v, "read", "--ref", "ag_23", "--path", "/work_23.bin"]);
-    let mut exp_last = make_block(33, 12);
-    exp_last[..16384].copy_from_slice(&make_block(123, 4));
+    let got_last = rafs_ok_bytes(&["--volume", v, "read", "--ref", "ag_47", "--path", "/work_47.bin"]);
+    let mut exp_last = make_block(57, 112);
+    exp_last[..16384].copy_from_slice(&make_block(147, 4));
     assert_eq!(got_last, exp_last);
 
     let fsck = rafs_json(&["--volume", v, "--json", "fsck"]);

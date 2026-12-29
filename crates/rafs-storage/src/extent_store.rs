@@ -609,16 +609,12 @@ pub fn restore_storage_catalog(store: &mut StorageState, catalog: StorageCatalog
     store.extents_dirty_since_sync = false;
 }
 
-pub fn write_checkpoint_blob(
+fn write_checkpoint_blob_at(
     store: &mut StorageState,
     payload: &[u8],
+    offset: u64,
     rotate_wal: bool,
 ) -> RafsResult<u64> {
-    if store.superblock.degraded_ro {
-        return Err(RafsError::ReadOnly(
-            "volume is latched degraded_ro; checkpoint disabled".into(),
-        ));
-    }
     let crc = compute_crc32c(payload);
     let prev_active_ckpt = if store.superblock.checkpoint_len > 0 {
         Some(FreeSlot {
@@ -628,7 +624,6 @@ pub fn write_checkpoint_blob(
     } else {
         None
     };
-    let (offset, _alloc_len) = allocate_data_space(store, payload.len() as u64);
     write_all_at(&store.file, offset, payload)?;
     sync_container(&store.file)?;
     store.extents_dirty_since_sync = false;
@@ -655,6 +650,60 @@ pub fn write_checkpoint_blob(
     }
     store.prev_checkpoint_slot = prev_active_ckpt;
     Ok(store.superblock.generation)
+}
+
+pub fn write_checkpoint_blob(
+    store: &mut StorageState,
+    payload: &[u8],
+    rotate_wal: bool,
+) -> RafsResult<u64> {
+    if store.superblock.degraded_ro {
+        return Err(RafsError::ReadOnly(
+            "volume is latched degraded_ro; checkpoint disabled".into(),
+        ));
+    }
+    let ckpt_alloc = align_up(payload.len() as u64, EXTENT_ALIGN);
+    let offset = align_up(store.superblock.next_write_offset, EXTENT_ALIGN);
+    store.superblock.next_write_offset = offset + ckpt_alloc;
+    write_checkpoint_blob_at(store, payload, offset, rotate_wal)
+}
+
+pub fn write_checkpoint_blob_with<F>(
+    store: &mut StorageState,
+    mut encode: F,
+    rotate_wal: bool,
+) -> RafsResult<u64>
+where
+    F: FnMut(&StorageState) -> RafsResult<Vec<u8>>,
+{
+    if store.superblock.degraded_ro {
+        return Err(RafsError::ReadOnly(
+            "volume is latched degraded_ro; checkpoint disabled".into(),
+        ));
+    }
+    let mut payload = encode(store)?;
+    let need = align_up(payload.len() as u64, EXTENT_ALIGN);
+    let offset = if let Some((slot_off, granted)) = free_index_alloc(&mut store.free_index, need, EXTENT_ALIGN) {
+        sync_free_slots_vec(store);
+        let reencoded = encode(store)?;
+        if align_up(reencoded.len() as u64, EXTENT_ALIGN) <= granted {
+            payload = reencoded;
+            slot_off
+        } else {
+            free_index_insert(&mut store.free_index, slot_off, granted);
+            sync_free_slots_vec(store);
+            payload = encode(store)?;
+            let tail_need = align_up(payload.len() as u64, EXTENT_ALIGN);
+            let off = align_up(store.superblock.next_write_offset, EXTENT_ALIGN);
+            store.superblock.next_write_offset = off + tail_need;
+            off
+        }
+    } else {
+        let off = align_up(store.superblock.next_write_offset, EXTENT_ALIGN);
+        store.superblock.next_write_offset = off + need;
+        off
+    };
+    write_checkpoint_blob_at(store, &payload, offset, rotate_wal)
 }
 
 pub fn read_checkpoint_blob(store: &StorageState) -> RafsResult<Option<Vec<u8>>> {

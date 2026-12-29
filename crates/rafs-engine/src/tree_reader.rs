@@ -1,7 +1,7 @@
 use crate::bin_codec::{parse_rbin3_header, BinTailV2, Rbin3Header, RBIN3_HEADER_SIZE, RBIN3_MAGIC};
-use crate::bin_wire::{decode_blocks_slice, read_bytes, read_node_wire_tree_only, read_u32};
+use crate::bin_wire::{read_bytes, read_node_wire_tree_only, read_u32};
 use crate::checkpoint::changed_since_checkpoint;
-use crate::diff::{diff_refs, DiffKind, TreeDiff};
+use crate::diff::{diff_refs, TreeDiff};
 use crate::state::{
     open_volume_image_readonly, resolve_ref_tree, BranchRecord, MetaPolicyOp, SnapshotRecord,
     VolumeState, WalMutation,
@@ -13,16 +13,17 @@ use crate::tree::{
 };
 use crate::wal_codec::decode_wal_mutation;
 use ahash::AHashMap;
-use rafs_core::{
+use rafs_core::{ExtentId, 
     compute_crc32c, split_path_components, AuditEvent, RafsError, RafsResult, Superblock,
 };
 use rafs_storage::{probe_storage_readonly_header, read_exact_at, scan_wal_records, RecoveryReport};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::Path;
 use std::sync::Arc;
 
-pub(crate) type BlkSliceMap = AHashMap<*const FsNode, (usize, u32)>;
+pub(crate) use crate::fast_large_delta::LazyBlockRef;
+pub(crate) type BlkSliceMap = AHashMap<*const FsNode, LazyBlockRef>;
 
 fn push_opt_audit(state: &mut VolumeState, ev: Option<AuditEvent>) {
     if let Some(ev) = ev {
@@ -83,7 +84,7 @@ pub(crate) fn read_rbin3_trees_with_head(
     for _ in 0..node_count {
         let (node, sl) = read_node_wire_tree_only(&buf, &mut pos, &nodes, include_blocks)?;
         let arc = Arc::new(node);
-        if let Some(pair) = sl { blk_slices.insert(Arc::as_ptr(&arc), pair); }
+        if let Some((off, cnt)) = sl { blk_slices.insert(Arc::as_ptr(&arc), LazyBlockRef::Slice(off, cnt)); }
         nodes.push(arc);
     }
     if pos != tail_rel {
@@ -140,8 +141,8 @@ fn hydrate_file_blocks_at(
     let Some(child) = entries.get_mut(&comps[0]) else { return Ok(()); };
     if comps.len() == 1 {
         let old_ptr = Arc::as_ptr(child);
-        if let Some(&(off, cnt)) = blk_slices.get(&old_ptr) {
-            let m = decode_blocks_slice(buf, off, cnt)?;
+        if let Some(lref) = blk_slices.get(&old_ptr).cloned() {
+            let m = crate::fast_large_delta::resolve_lazy_block_ref(buf, &lref)?;
             let f = Arc::make_mut(child);
             if let NodeKind::File { blocks, .. } = &mut f.kind { *blocks = BlockMap::from(m); }
             if Arc::as_ptr(child) == old_ptr {
@@ -186,11 +187,11 @@ fn apply_tree_own_delta(br: &mut BranchRecord, deltas: &[(rafs_core::ExtentId, i
 fn rebind_hardlink_slices(
     node: &Arc<FsNode>,
     target_ino: u64,
-    sl: (usize, u32),
+    sl: &LazyBlockRef,
     slices: &mut BlkSliceMap,
 ) {
     if node.inode_id == target_ino {
-        slices.insert(Arc::as_ptr(node), sl);
+        slices.insert(Arc::as_ptr(node), sl.clone());
     }
     if let NodeKind::Dir { entries } = &node.kind {
         for child in entries.values() {
@@ -351,7 +352,7 @@ pub(crate) fn try_replay_wal_tree_only(
                         }
                         let src_slice = hydrate_buf
                             .as_ref()
-                            .and_then(|(_, s)| s.get(&Arc::as_ptr(&src_node)).copied());
+                            .and_then(|(_, s)| s.get(&Arc::as_ptr(&src_node)).cloned());
                         let id = br.tree.next_inode_id;
                         let kind = NodeKind::File {
                             size: *size, blocks: blocks.clone(), content_hash: content_hash.clone(),
@@ -413,7 +414,7 @@ pub(crate) fn try_replay_wal_tree_only(
                     let Ok(plan) = crate::merge::compute_merge_plan(state, &op.source_branch, &op.target_branch, op.strategy) else {
                         return Ok(false);
                     };
-                    let mut saved_slices: Vec<(String, (usize, u32))> = Vec::new();
+                    let mut saved_slices: Vec<(String, LazyBlockRef)> = Vec::new();
                     if let Some((_, ref slices)) = hydrate_buf {
                         if !slices.is_empty() {
                             for entry in plan.dels.iter().chain(plan.adds_mods.iter()) {
@@ -472,7 +473,7 @@ pub(crate) fn try_replay_wal_tree_only(
             let Some(br) = state.branches.get_mut(&branch) else { return Ok(false); };
             let old_info = hydrate_buf.as_ref().and_then(|(_, s)| {
                 lookup_node(&br.tree, &path).ok().and_then(|n| {
-                    s.get(&Arc::as_ptr(&n)).copied().map(|sl| (n.inode_id, n.nlink, sl))
+                    s.get(&Arc::as_ptr(&n)).cloned().map(|sl| (n.inode_id, n.nlink, sl))
                 })
             });
             crate::posix_mut::apply_wal_set_node_meta_mut(
@@ -480,7 +481,7 @@ pub(crate) fn try_replay_wal_tree_only(
             )?;
             if let (Some((ino, nlink, sl)), Some((_, ref mut slices))) = (old_info, hydrate_buf.as_mut()) {
                 if nlink > 1 {
-                    rebind_hardlink_slices(&br.tree.root, ino, sl, slices);
+                    rebind_hardlink_slices(&br.tree.root, ino, &sl, slices);
                 } else if let Ok(new_arc) = lookup_node(&br.tree, &path) {
                     slices.insert(Arc::as_ptr(&new_arc), sl);
                 }
@@ -507,7 +508,7 @@ pub(crate) fn try_replay_wal_tree_only(
                 .ok().filter(|n| n.nlink > 1).map(|n| (n.inode_id, n.nlink));
             let old_hl_slice = old_hl.and_then(|(ino, _)| {
                 hydrate_buf.as_ref().and_then(|(_, s)| {
-                    lookup_node(&br.tree, &path).ok().and_then(|n| s.get(&Arc::as_ptr(&n)).copied().map(|sl| (ino, sl)))
+                    lookup_node(&br.tree, &path).ok().and_then(|n| s.get(&Arc::as_ptr(&n)).cloned().map(|sl| (ino, sl)))
                 })
             });
             let new_hl = node.as_ref().filter(|n| n.nlink > 1).cloned();
@@ -518,7 +519,7 @@ pub(crate) fn try_replay_wal_tree_only(
             let same_hl = old_hl.map(|(i, _)| i) == new_hl.as_ref().map(|n| n.inode_id);
             if !same_hl {
                 if let (Some((ino, sl)), Some((_, ref mut slices))) = (old_hl_slice, hydrate_buf.as_mut()) {
-                    rebind_hardlink_slices(&br.tree.root, ino, sl, slices);
+                    rebind_hardlink_slices(&br.tree.root, ino, &sl, slices);
                 }
             }
             apply_tree_own_delta(br, &own_extents_delta);
@@ -535,18 +536,32 @@ pub(crate) fn try_replay_wal_tree_only(
             let comps = split_path_components(&path)?;
             let Some(br) = state.branches.get_mut(&branch) else { return Ok(false); };
             validate_parent_dir_exists(&br.tree.root, &comps)?;
-            if let Some((buf, ref mut slices)) = hydrate_buf {
-                hydrate_file_blocks_at(&mut br.tree.root, &comps, buf, slices)?;
+            let applied_ov = if let Some((_, ref mut slices)) = hydrate_buf {
+                crate::fast_large_delta::try_apply_large_wal_write_overlay(
+                    &mut br.tree.root, &comps, inode_id, mode, uid, gid, ctime_ms, mtime_ms, nlink,
+                    &xattrs, size, &updated_blocks, &content_hash, &tree_hash, updated_at_ms, slices,
+                )?
+            } else {
+                false
+            };
+            if !applied_ov {
+                if let Some((buf, ref mut slices)) = hydrate_buf {
+                    hydrate_file_blocks_at(&mut br.tree.root, &comps, buf, slices)?;
+                }
+                apply_wal_file_blocks_mut(
+                    &mut br.tree.root, &comps, inode_id, mode, uid, gid, ctime_ms, mtime_ms, nlink,
+                    xattrs, size, updated_blocks, content_hash, tree_hash, updated_at_ms,
+                );
             }
-            apply_wal_file_blocks_mut(
-                &mut br.tree.root, &comps, inode_id, mode, uid, gid, ctime_ms, mtime_ms, nlink,
-                xattrs, size, updated_blocks, content_hash, tree_hash, updated_at_ms,
-            );
             if nlink > 1 {
                 if let Ok(updated_arc) = lookup_node(&br.tree, &path) {
+                    let updated_sl = hydrate_buf.as_ref().and_then(|(_, s)| s.get(&Arc::as_ptr(&updated_arc)).cloned());
                     crate::hardlink_sync::sync_hardlink_content_siblings_wal(
                         &mut br.tree.root, &comps, &updated_arc, updated_at_ms,
                     )?;
+                    if let (Some(sl), Some((_, ref mut slices))) = (updated_sl, hydrate_buf.as_mut()) {
+                        rebind_hardlink_slices(&br.tree.root, inode_id, &sl, slices);
+                    }
                 }
             }
             apply_tree_own_delta(br, &own_extents_delta);
@@ -584,10 +599,10 @@ pub(crate) fn try_replay_wal_tree_only(
             let src_ino = src_arc.inode_id;
             let src_slice = hydrate_buf
                 .as_ref()
-                .and_then(|(_, s)| s.get(&Arc::as_ptr(&src_arc)).copied());
+                .and_then(|(_, s)| s.get(&Arc::as_ptr(&src_arc)).cloned());
             crate::posix_dir_mut::apply_wal_hardlink_mut(&mut br.tree, &src, &dst, updated_at_ms)?;
             if let (Some(sl), Some((_, ref mut slices))) = (src_slice, hydrate_buf.as_mut()) {
-                rebind_hardlink_slices(&br.tree.root, src_ino, sl, slices);
+                rebind_hardlink_slices(&br.tree.root, src_ino, &sl, slices);
             }
             apply_tree_own_delta(br, &own_extents_delta);
             br.meta.updated_at_ms = updated_at_ms;
@@ -595,7 +610,7 @@ pub(crate) fn try_replay_wal_tree_only(
             push_opt_audit(state, audit);
             Ok(true)
         }
-        WalMutation::ImportDelta3(op) => crate::wal_replay_r12::replay_import_delta3_tree_only(state, *op),
+        WalMutation::ImportDelta3(op) => crate::wal_replay_r12::replay_import_delta3_tree_only(state, *op, hydrate_buf.map(|(_, s)| s)),
         WalMutation::ImportDirBatch(op) => {
             let bname = op.branch.clone();
             let odelta = op.own_extents_delta.clone();
@@ -607,20 +622,32 @@ pub(crate) fn try_replay_wal_tree_only(
     }
 }
 
+pub(crate) struct LazyTreeCtx {
+    pub file: Arc<File>,
+    pub sb: Superblock,
+    pub hdr: Rbin3Header,
+    pub state: VolumeState,
+    pub report: RecoveryReport,
+    pub buf: Vec<u8>,
+    pub slices: BlkSliceMap,
+    pub wal_shas: AHashMap<ExtentId, String>,
+}
+
 fn load_trees_with_lazy_blocks(
     path: &Path,
     include_blocks: bool,
     require_dedup: bool,
-) -> RafsResult<Option<(VolumeState, RecoveryReport, Vec<u8>, BlkSliceMap)>> {
+) -> RafsResult<Option<LazyTreeCtx>> {
     let (file, sb, mut report, has_clean_empty_wal) = probe_storage_readonly_header(path)?;
     if sb.degraded_ro || sb.wal_fenced || sb.checkpoint_len < RBIN3_HEADER_SIZE as u64 {
         return Ok(None);
     }
-    let Some((_, mut state, buf, mut blk_slices)) =
+    let Some((hdr, mut state, buf, mut blk_slices)) =
         read_rbin3_trees_with_header(&file, &sb, include_blocks, require_dedup)?
     else { return Ok(None); };
+    let mut wal_shas: AHashMap<ExtentId, String> = AHashMap::new();
     if has_clean_empty_wal {
-        return Ok(Some((state, report, buf, blk_slices)));
+        return Ok(Some(LazyTreeCtx { file, sb, hdr, state, report, buf, slices: blk_slices, wal_shas }));
     }
     let scan = scan_wal_records(&file, &sb)?;
     if scan.bad_tail_detected { return Ok(None); }
@@ -629,21 +656,22 @@ fn load_trees_with_lazy_blocks(
     let do_hydrate = require_dedup && !include_blocks;
     for rec in scan.records {
         let Ok(mutation) = decode_wal_mutation(&rec.payload) else { return Ok(None); };
+        if do_hydrate { crate::fast_bugfix_r18::collect_wal_delta_shas(&mutation, &mut wal_shas); }
         let h = if do_hydrate { Some((buf.as_slice(), &mut blk_slices)) } else { None };
         if !try_replay_wal_tree_only(&mut state, mutation, h)? { return Ok(None); }
         last_seq = rec.commit_seq;
     }
     report.replayed_wal_frames = n_frames;
     report.final_commit_seq = last_seq;
-    Ok(Some((state, report, buf, blk_slices)))
+    Ok(Some(LazyTreeCtx { file, sb, hdr, state, report, buf, slices: blk_slices, wal_shas }))
 }
 
 pub fn open_volume_trees_readonly(
     path: &Path,
     include_blocks: bool,
 ) -> RafsResult<(VolumeState, RecoveryReport)> {
-    if let Some((state, report, _, _)) = load_trees_with_lazy_blocks(path, include_blocks, include_blocks)? {
-        return Ok((state, report));
+    if let Some(ctx) = load_trees_with_lazy_blocks(path, include_blocks, include_blocks)? {
+        return Ok((ctx.state, ctx.report));
     }
     let (_, state, full_report) = open_volume_image_readonly(path)?;
     Ok((state, full_report))
@@ -655,55 +683,16 @@ pub(crate) fn resolve_node_blocks(node: &Arc<FsNode>, buf: &[u8], slices: &BlkSl
             return Ok(blocks.inner.as_ref().clone());
         }
     }
-    if let Some(&(off, cnt)) = slices.get(&Arc::as_ptr(node)) {
-        return decode_blocks_slice(buf, off, cnt);
+    if let Some(lref) = slices.get(&Arc::as_ptr(node)) {
+        return crate::fast_large_delta::resolve_lazy_block_ref(buf, lref);
     }
     Ok(BTreeMap::new())
 }
 
-fn fill_lazy_diff_blocks(
-    state: &VolumeState, from_ref: &str, to_ref: &str, diff: &mut TreeDiff, buf: &[u8], slices: &BlkSliceMap,
-) -> RafsResult<()> {
-    let (from_tree, to_tree) = (resolve_ref_tree(state, from_ref)?, resolve_ref_tree(state, to_ref)?);
-    for entry in &mut diff.entries {
-        match entry.kind {
-            DiffKind::Added | DiffKind::Deleted => {
-                let t = if entry.kind == DiffKind::Added { to_tree } else { from_tree };
-                if let Ok(n) = lookup_node(t, &entry.path) {
-                    if matches!(n.kind, NodeKind::File { .. }) {
-                        entry.changed_blocks = resolve_node_blocks(&n, buf, slices)?.keys().copied().collect();
-                    }
-                }
-            }
-            DiffKind::Modified => {
-                if let (Ok(bn), Ok(tn)) = (lookup_node(from_tree, &entry.path), lookup_node(to_tree, &entry.path)) {
-                    let bb = resolve_node_blocks(&bn, buf, slices)?;
-                    let tb = resolve_node_blocks(&tn, buf, slices)?;
-                    let all: BTreeSet<u64> = bb.keys().chain(tb.keys()).copied().collect();
-                    let mut changed = Vec::new();
-                    for idx in all {
-                        let eq = match (bb.get(&idx), tb.get(&idx)) {
-                            (None, None) => true,
-                            (Some(a), Some(b)) => a.len == b.len && if !a.sha256_hex.is_empty() && !b.sha256_hex.is_empty() {
-                                a.sha256_hex == b.sha256_hex
-                            } else { a.extent_id == b.extent_id },
-                            _ => false,
-                        };
-                        if !eq { changed.push(idx); }
-                    }
-                    entry.changed_blocks = changed;
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
 pub fn diff_refs_fast(path: &Path, from_ref: &str, to_ref: &str) -> RafsResult<TreeDiff> {
-    if let Some((state, _, buf, slices)) = load_trees_with_lazy_blocks(path, false, true)? {
-        let mut diff = diff_refs(&state, from_ref, to_ref)?;
-        fill_lazy_diff_blocks(&state, from_ref, to_ref, &mut diff, &buf, &slices)?;
+    if let Some(ctx) = load_trees_with_lazy_blocks(path, false, true)? {
+        let mut diff = diff_refs(&ctx.state, from_ref, to_ref)?;
+        crate::fast_diff_r18::fill_lazy_diff_blocks_r18(&ctx, from_ref, to_ref, &mut diff)?;
         return Ok(diff);
     }
     let (_, state, _) = open_volume_image_readonly(path)?;
@@ -711,10 +700,10 @@ pub fn diff_refs_fast(path: &Path, from_ref: &str, to_ref: &str) -> RafsResult<T
 }
 
 pub fn changed_since_checkpoint_fast(path: &Path, branch: &str, ckpt_id: &str) -> RafsResult<TreeDiff> {
-    if let Some((state, _, buf, slices)) = load_trees_with_lazy_blocks(path, false, true)? {
-        let ck = crate::checkpoint::find_checkpoint(&state, ckpt_id)?;
-        let mut diff = diff_refs(&state, &ck.snapshot_name, branch)?;
-        fill_lazy_diff_blocks(&state, &ck.snapshot_name, branch, &mut diff, &buf, &slices)?;
+    if let Some(ctx) = load_trees_with_lazy_blocks(path, false, true)? {
+        let ck = crate::checkpoint::find_checkpoint(&ctx.state, ckpt_id)?;
+        let mut diff = diff_refs(&ctx.state, &ck.snapshot_name, branch)?;
+        crate::fast_diff_r18::fill_lazy_diff_blocks_r18(&ctx, &ck.snapshot_name, branch, &mut diff)?;
         return Ok(diff);
     }
     let (_, state, _) = open_volume_image_readonly(path)?;

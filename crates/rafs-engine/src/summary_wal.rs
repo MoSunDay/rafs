@@ -336,7 +336,11 @@ pub fn open_volume_summary_readonly(path: &Path) -> RafsResult<VolumeSummary> {
             return Ok(summary);
         }
     } else if let Some(summary) =
-        crate::fast_summary_dirty::try_open_volume_summary_exact_dirty(&file, &sb, report)?
+        crate::fast_summary_dirty::try_open_volume_summary_exact_dirty(&file, &sb, report.clone())?
+    {
+        return Ok(summary);
+    } else if let Some(summary) =
+        crate::fast_clone_reset::try_open_volume_summary_tree_dirty(&file, &sb, report)?
     {
         return Ok(summary);
     }

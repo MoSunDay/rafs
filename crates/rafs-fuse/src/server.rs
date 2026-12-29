@@ -105,7 +105,7 @@ fn dispatch_request(
         FUSE_RENAME2 => Some(handle_rename(vol, table, hdr.nodeid, body, true)),
         FUSE_LINK => Some(handle_link(vol, table, hdr.nodeid, body)),
         FUSE_OPEN => Some(handle_open(vol, table, hdr.nodeid, body)),
-        FUSE_OPENDIR => Some(handle_opendir(table, hdr.nodeid)),
+        FUSE_OPENDIR => Some(handle_opendir(vol, table, hdr.nodeid)),
         FUSE_CREATE => Some(handle_create(vol, table, hdr.nodeid, hdr.uid, hdr.gid, body)),
         FUSE_READ => Some(handle_read(vol, table, hdr.nodeid, body)),
         FUSE_READDIR => Some(handle_readdir(vol, table, hdr.nodeid, body)),

@@ -120,9 +120,7 @@ pub fn clone_file_cow_in_place(
 ) -> RafsResult<(ReflinkStats, Option<Arc<FsNode>>, Vec<(ExtentId, i64)>)> {
     let src_node = lookup_node(tree, src_path)?;
     let NodeKind::File { size, blocks, content_hash } = &src_node.kind else {
-        return Err(RafsError::IsADirectory(format!(
-            "reflink source '{src_path}' is not a regular file"
-        )));
+        return Err(crate::fast_bugfix_r18::non_file_kind_err(&src_node.kind, src_path));
     };
     if normalize_path(src_path)? == normalize_path(dst_path)? {
         return Ok((
@@ -287,7 +285,7 @@ pub fn clone_range_from_node_in_place(
         content_hash: src_content_hash,
     } = &src_node.kind
     else {
-        return Err(RafsError::IsADirectory("clone_range source is not a file".into()));
+        return Err(crate::fast_bugfix_r18::non_file_kind_err(&src_node.kind, "clone_range source"));
     };
     if src_off >= *src_size || len == 0 {
         return Ok((
@@ -297,6 +295,9 @@ pub fn clone_range_from_node_in_place(
         ));
     }
     let effective_len = (*src_size - src_off).min(len);
+    if dst_off.checked_add(effective_len).map_or(true, |e| e > i64::MAX as u64) {
+        return Err(RafsError::FileTooLarge("clone_range destination exceeds i64::MAX".into()));
+    }
     let bs = BLOCK_SIZE as u64;
 
     if same_file && src_off == dst_off {
@@ -321,7 +322,7 @@ pub fn clone_range_from_node_in_place(
                         n.inode_id, n.mode, n.uid, n.gid, n.nlink, *size,
                         Some(blocks.clone()), n.xattrs.clone(), tree.next_inode_id,
                     ),
-                    _ => return Err(RafsError::IsADirectory(format!("'{dst_path}' is not a file"))),
+                    k => return Err(crate::fast_bugfix_r18::non_file_kind_err(k, dst_path)),
                 },
                 Err(RafsError::NotFound(_)) => {
                     let id = tree.next_inode_id;

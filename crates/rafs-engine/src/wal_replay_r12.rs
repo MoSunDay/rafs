@@ -1,16 +1,16 @@
-use crate::branch_accounting::OwnExtentMap;
 use crate::dir_hash::DirAccCache;
-use crate::fast_export_wire::decode_tree_v3_with_inline;
+use crate::branch_accounting::OwnExtentMap;
+use crate::fast_export_wire::decode_tree_v3_with_patches;
 use crate::state::{
     apply_storage_delta, invalidate_all_branch_caches, BranchRecord, SnapshotRecord, StorageDelta,
     VolumeState,
 };
 use crate::transfer_wire::max_tree_inode;
 use crate::tree::{
-    compute_file_content_hash, compute_node_tree_hash_with_owner, BlockMap, BlockRef,
+    compute_node_tree_hash_with_owner, BlockRef,
     ChunkHashCache, FsNode, FsTree, NodeKind,
 };
-use ahash::{AHashMap, AHashSet};
+use ahash::AHashMap;
 use rafs_core::{
     AuditEvent, BranchMeta, CommitSeq, ExtentId, RafsError, RafsResult, SnapshotMeta,
 };
@@ -51,93 +51,11 @@ pub(crate) fn any_ref_has_hash(state: &VolumeState, bh: &str) -> bool {
         || state.branches.values().any(|b| b.tree.root.tree_hash == bh)
 }
 
-pub(crate) fn collect_inline_block_counts(
-    node: &Arc<FsNode>,
-    inline_ptrs: &AHashSet<*const FsNode>,
-    out: &mut AHashMap<String, (u32, u64)>,
-) -> RafsResult<()> {
-    if !inline_ptrs.contains(&Arc::as_ptr(node)) {
-        return Ok(());
-    }
-    match &node.kind {
-        NodeKind::File { blocks, .. } => {
-            for bref in blocks.values() {
-                let ent = out.entry(bref.sha256_hex.clone()).or_insert((bref.len, 0));
-                if ent.0 != bref.len {
-                    return Err(RafsError::Corruption(format!("inconsistent block len for {}", bref.sha256_hex)));
-                }
-                ent.1 = ent.1.saturating_add(1);
-            }
-        }
-        NodeKind::Dir { entries } => {
-            for child in entries.values() {
-                collect_inline_block_counts(child, inline_ptrs, out)?;
-            }
-        }
-        NodeKind::Symlink { .. } => {}
-    }
-    Ok(())
-}
-
-pub(crate) fn rebind_delta3_inline_tree(
-    node: &Arc<FsNode>,
-    inline_ptrs: &AHashSet<*const FsNode>,
-    bindings: &AHashMap<String, (ExtentId, u32)>,
-    verify_merkle: bool,
-) -> RafsResult<Arc<FsNode>> {
-    if !inline_ptrs.contains(&Arc::as_ptr(node)) {
-        return Ok(Arc::clone(node));
-    }
-    let new_kind = match &node.kind {
-        NodeKind::File { size, blocks, content_hash } => {
-            let mut rebound = BTreeMap::new();
-            for (&blk_idx, bref) in blocks {
-                let &(eid, elen) = bindings.get(&bref.sha256_hex).ok_or_else(|| {
-                    RafsError::NotFound(format!("delta3 missing binding for {}", bref.sha256_hex))
-                })?;
-                if elen != bref.len {
-                    return Err(RafsError::Corruption(format!(
-                        "delta3 block len mismatch: expected {}, got {elen}", bref.len
-                    )));
-                }
-                rebound.insert(blk_idx, BlockRef { extent_id: eid, len: elen, sha256_hex: bref.sha256_hex.clone() });
-            }
-            if verify_merkle {
-                let actual_ch = compute_file_content_hash(*size, &rebound);
-                if actual_ch != *content_hash {
-                    return Err(RafsError::Corruption(format!(
-                        "delta3 inline content_hash mismatch: expected {content_hash}, got {actual_ch}"
-                    )));
-                }
-            }
-            NodeKind::File { size: *size, blocks: BlockMap::from(rebound), content_hash: content_hash.clone() }
-        }
-        NodeKind::Dir { entries } => {
-            let mut new_entries = BTreeMap::new();
-            for (name, child) in entries {
-                new_entries.insert(name.clone(), rebind_delta3_inline_tree(child, inline_ptrs, bindings, verify_merkle)?);
-            }
-            NodeKind::Dir { entries: new_entries }
-        }
-        NodeKind::Symlink { target } => NodeKind::Symlink { target: target.clone() },
-    };
-    if verify_merkle {
-        let actual_th = compute_node_tree_hash_with_owner(node.mode, node.uid, node.gid, &node.xattrs, &new_kind);
-        if actual_th != node.tree_hash {
-            return Err(RafsError::Corruption(format!(
-                "delta3 inline tree_hash mismatch: expected {}, got {actual_th}", node.tree_hash
-            )));
-        }
-    }
-    Ok(Arc::new(FsNode {
-        inode_id: node.inode_id, mode: node.mode, uid: node.uid, gid: node.gid,
-        ctime_ms: node.ctime_ms, mtime_ms: node.mtime_ms, nlink: node.nlink,
-        xattrs: node.xattrs.clone(), kind: new_kind, tree_hash: node.tree_hash.clone(),
-        chunk_hashes: ChunkHashCache::default(), dir_acc: DirAccCache::default(),
-    }))
-}
-
-fn decode_and_rebind_op(state: &VolumeState, op: &ImportDelta3WalOp) -> RafsResult<FsTree> {
+fn decode_and_rebind_op(
+    state: &VolumeState,
+    op: &ImportDelta3WalOp,
+    out_slices: Option<&mut crate::tree_reader::BlkSliceMap>,
+) -> RafsResult<Option<FsTree>> {
     let base_snap = state.snapshots.get(&op.base_snap_name).ok_or_else(|| {
         RafsError::NotFound(format!("wal replay ImportDelta3 missing base '{}'", op.base_snap_name))
     })?;
@@ -146,15 +64,21 @@ fn decode_and_rebind_op(state: &VolumeState, op: &ImportDelta3WalOp) -> RafsResu
             "wal replay ImportDelta3 base root_hash mismatch for '{}'", op.base_snap_name
         )));
     }
+    let hydrate = out_slices.is_none();
     let mut pos = 0usize;
-    let (tree, inline_ptrs) = decode_tree_v3_with_inline(&op.tree_delta_bytes, &mut pos, &base_snap.tree.root)?;
+    let (tree, inline_ptrs, patched_map) =
+        decode_tree_v3_with_patches(&op.tree_delta_bytes, &mut pos, &base_snap.tree.root, hydrate)?;
     let mut bindings: AHashMap<String, (ExtentId, u32)> = AHashMap::with_capacity(op.sha_bindings.len());
     for (sha, eid, len) in &op.sha_bindings {
         bindings.insert(sha.clone(), (*eid, *len));
     }
-    let root = rebind_delta3_inline_tree(&tree.root, &inline_ptrs, &bindings, false)?;
+    let Some(root) = crate::fast_delta_patch::rebind_delta3_for_wal_replay(
+        &tree.root, &inline_ptrs, &patched_map, &bindings, out_slices,
+    )? else {
+        return Ok(None);
+    };
     let safe_next = tree.next_inode_id.max(max_tree_inode(&root).saturating_add(1));
-    Ok(FsTree { root, next_inode_id: safe_next })
+    Ok(Some(FsTree { root, next_inode_id: safe_next }))
 }
 
 fn insert_imported_ref(state: &mut VolumeState, op: ImportDelta3WalOp, tree: FsTree) -> RafsResult<()> {
@@ -193,15 +117,18 @@ pub(crate) fn replay_import_delta3(
     if let Some(delta) = op.storage_delta.take() {
         apply_storage_delta(store, delta);
     }
-    let tree = decode_and_rebind_op(state, &op)?;
+    let Some(tree) = decode_and_rebind_op(state, &op, None)? else {
+        return Err(RafsError::Corruption("wal replay ImportDelta3 failed to rebind".into()));
+    };
     insert_imported_ref(state, op, tree)
 }
 
 pub(crate) fn replay_import_delta3_tree_only(
     state: &mut VolumeState,
     op: ImportDelta3WalOp,
+    out_slices: Option<&mut crate::tree_reader::BlkSliceMap>,
 ) -> RafsResult<bool> {
-    let Ok(tree) = decode_and_rebind_op(state, &op) else {
+    let Ok(Some(tree)) = decode_and_rebind_op(state, &op, out_slices) else {
         return Ok(false);
     };
     insert_imported_ref(state, op, tree)?;

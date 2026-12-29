@@ -1,3 +1,4 @@
+use crate::fuse_validate::{check_open_o_directory, reject_symlink_open, validate_fuse_entry_name};
 use crate::abi::{
     FuseAccessIn, FuseAttr, FuseAttrOut, FuseEntryOut, FuseGetxattrIn, FuseGetxattrOut, FuseInitIn, FuseInitOut,
     FuseKstatfs, FuseOpenOut, FuseReadIn, FOPEN_CACHE_DIR, FOPEN_DIRECT_IO, FOPEN_KEEP_CACHE,
@@ -151,6 +152,7 @@ pub fn handle_getattr(vol: &VolumeHandle, table: &InodeTable, nodeid: u64) -> Fu
 
 pub fn handle_lookup(vol: &VolumeHandle, table: &InodeTable, parent_id: u64, body: &[u8]) -> FuseReply {
     let (name, _) = parse_cstr(body).ok_or(libc::EINVAL)?;
+    validate_fuse_entry_name(name)?;
     let parent = get_target(table, parent_id).ok_or(libc::ENOENT)?;
     let child_target = match parent {
         NodeTarget::MultiRoot => match name {
@@ -224,6 +226,7 @@ pub fn handle_open(vol: &VolumeHandle, table: &InodeTable, nodeid: u64, body: &[
     let is_trunc = (req_flags as i32 & libc::O_TRUNC) != 0;
     let wants_write = acc == libc::O_WRONLY || acc == libc::O_RDWR || is_trunc;
     let Some(target) = get_target(table, nodeid) else {
+        if ((req_flags as i32) & libc::O_DIRECTORY) != 0 { return Err(libc::ENOTDIR); }
         if wants_write {
             let g = vol.read();
             if g.store.superblock.degraded_ro
@@ -242,6 +245,8 @@ pub fn handle_open(vol: &VolumeHandle, table: &InodeTable, nodeid: u64, body: &[
         };
         return Ok(struct_to_bytes(&FuseOpenOut { fh, open_flags, padding: 0 }));
     };
+    check_open_o_directory(vol, &target, req_flags)?;
+    reject_symlink_open(vol, &target)?;
     if matches!(target, NodeTarget::RefPath { is_snapshot: true, .. }) {
         if wants_write {
             return Err(libc::EROFS);
@@ -286,23 +291,42 @@ pub fn handle_open(vol: &VolumeHandle, table: &InodeTable, nodeid: u64, body: &[
     Ok(struct_to_bytes(&FuseOpenOut { fh, open_flags, padding: 0 }))
 }
 
-pub fn handle_opendir(table: &InodeTable, nodeid: u64) -> FuseReply {
-    let target = get_target(table, nodeid).ok_or(libc::ENOENT)?;
+pub fn handle_opendir(vol: &VolumeHandle, table: &InodeTable, nodeid: u64) -> FuseReply {
+    let target = match get_target(table, nodeid) {
+        Some(t) => t,
+        None if get_detached_node_attr(table, nodeid).is_some() => return Err(libc::ENOTDIR),
+        None => return Err(libc::ENOENT),
+    };
+    match &target {
+        NodeTarget::MetaStatus => return Err(libc::ENOTDIR),
+        NodeTarget::RefPath { ref_name, path, .. } => {
+            if vol_stat(vol, ref_name, path).map_err(|e| error_to_errno(&e))?.kind != FileKind::Dir {
+                return Err(libc::ENOTDIR);
+            }
+        }
+        _ => {}
+    }
     let open_flags = match &target {
         NodeTarget::RefPath { is_snapshot: true, .. } => FOPEN_CACHE_DIR | FOPEN_KEEP_CACHE,
         _ => 0,
     };
     let fh = alloc_fh(table, nodeid, target, 0);
-    let out = FuseOpenOut {
-        fh,
-        open_flags,
-        padding: 0,
-    };
-    Ok(struct_to_bytes(&out))
+    Ok(struct_to_bytes(&FuseOpenOut { fh, open_flags, padding: 0 }))
 }
 
 pub fn handle_read(vol: &VolumeHandle, table: &InodeTable, nodeid: u64, body: &[u8]) -> FuseReply {
     let req: FuseReadIn = read_struct(body).ok_or(libc::EINVAL)?;
+    if (req.offset as i64) < 0 {
+        return Err(libc::EINVAL);
+    }
+    let wb = table.writeback_cache.load(std::sync::atomic::Ordering::Relaxed);
+    if !wb {
+        if let Some((_, f)) = get_fh_target_and_flags(table, req.fh) {
+            if ((f as i32) & libc::O_ACCMODE) == libc::O_WRONLY {
+                return Err(libc::EBADF);
+            }
+        }
+    }
     if let Some(detached) = read_detached_fh(table, req.fh, req.offset, req.size as usize) {
         return Ok(detached);
     }
@@ -588,7 +612,9 @@ pub fn handle_readdirplus(vol: &VolumeHandle, table: &InodeTable, nodeid: u64, b
 }
 
 pub fn handle_readlink(vol: &VolumeHandle, table: &InodeTable, nodeid: u64) -> FuseReply {
-    let target = get_target(table, nodeid).ok_or(libc::ENOENT)?;
+    let Some(target) = get_target(table, nodeid) else {
+        return Err(if get_detached_node_attr(table, nodeid).is_some() { libc::EINVAL } else { libc::ENOENT });
+    };
     match target {
         NodeTarget::RefPath { ref_name, path, .. } => {
             let link = vol_readlink(vol, &ref_name, &path).map_err(|e| error_to_errno(&e))?;
@@ -601,6 +627,9 @@ pub fn handle_readlink(vol: &VolumeHandle, table: &InodeTable, nodeid: u64) -> F
 pub fn handle_getxattr(vol: &VolumeHandle, table: &InodeTable, nodeid: u64, body: &[u8]) -> FuseReply {
     let req: FuseGetxattrIn = read_struct(body).ok_or(libc::EINVAL)?;
     let (key, _) = parse_cstr(&body[std::mem::size_of::<FuseGetxattrIn>()..]).ok_or(libc::EINVAL)?;
+    if key.is_empty() {
+        return Err(libc::EINVAL);
+    }
     let val = match get_target(table, nodeid) {
         Some(NodeTarget::RefPath { ref_name, path, .. }) => {
             let g = vol.read();

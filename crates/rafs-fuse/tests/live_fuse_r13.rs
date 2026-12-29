@@ -94,7 +94,7 @@ fn r13_bug01_02_03_unit_handlers() {
 
     // R13-BUG-02A: opendir on writable branch MUST NOT set FOPEN_CACHE_DIR|FOPEN_KEEP_CACHE,
     // whereas immutable snapshot directory MAY set FOPEN_CACHE_DIR|FOPEN_KEEP_CACHE.
-    let main_od: FuseOpenOut = read_struct(&handle_opendir(&table, INO_MAIN_ROOT).unwrap()).unwrap();
+    let main_od: FuseOpenOut = read_struct(&handle_opendir(&vol, &table, INO_MAIN_ROOT).unwrap()).unwrap();
     assert_eq!(main_od.open_flags & (FOPEN_CACHE_DIR | FOPEN_KEEP_CACHE), 0);
     let snap_dir_ino = intern_target(
         &table,
@@ -104,7 +104,7 @@ fn r13_bug01_02_03_unit_handlers() {
             path: "/".into(),
         },
     );
-    let snap_od: FuseOpenOut = read_struct(&handle_opendir(&table, snap_dir_ino).unwrap()).unwrap();
+    let snap_od: FuseOpenOut = read_struct(&handle_opendir(&vol, &table, snap_dir_ino).unwrap()).unwrap();
     assert_eq!(
         snap_od.open_flags & (FOPEN_CACHE_DIR | FOPEN_KEEP_CACHE),
         FOPEN_CACHE_DIR | FOPEN_KEEP_CACHE

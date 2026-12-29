@@ -126,7 +126,7 @@ fn plan_file_read(
     let tree = resolve_ref_tree(&g.state, ref_name)?;
     let node = lookup_node(tree, path)?;
     let NodeKind::File { size, blocks, .. } = &node.kind else {
-        return Err(RafsError::IsADirectory(format!("'{path}' is not a regular file")));
+        return Err(crate::fast_bugfix_r18::non_file_kind_err(&node.kind, path));
     };
     let req_len = len_opt.unwrap_or(*size as usize);
     if offset >= *size || req_len == 0 {

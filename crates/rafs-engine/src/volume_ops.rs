@@ -50,7 +50,7 @@ fn vol_write_internal(
                         Some(o) => o,
                         None => match &n.kind {
                             crate::tree::NodeKind::File { size, .. } => *size,
-                            _ => return Err(RafsError::IsADirectory(format!("'{norm}' is not a regular file"))),
+                            k => return Err(crate::fast_bugfix_r18::non_file_kind_err(k, &norm)),
                         },
                     };
                     (off, 0u64, Some(n.tree_hash.clone()))
@@ -58,6 +58,7 @@ fn vol_write_internal(
                 None => (explicit_offset.unwrap_or(0), 1u64, None),
             }
         };
+        if offset.checked_add(data.len() as u64).map_or(true, |e| e > i64::MAX as u64) { return Err(RafsError::FileTooLarge("write range exceeds i64::MAX".into())); }
         let add_bytes = estimate_exclusive_write_delta_prehashed(
             store, state, branch, &norm, offset, data, pre.as_deref(),
         );

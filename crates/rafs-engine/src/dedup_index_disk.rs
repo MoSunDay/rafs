@@ -162,7 +162,6 @@ pub(crate) struct FastWriteWalReplay {
     pub next_off: u64,
     pub dedup_hits: u64,
     pub dedup_saved: u64,
-    pub wal_extents: AHashMap<ExtentId, Option<ExtentRecord>>,
     pub wal_dedup: AHashMap<String, ExtentId>,
     pub uncertain_own_branches: AHashSet<String>,
     pub uncertain_own_snaps: AHashSet<String>,
@@ -172,6 +171,33 @@ pub(crate) struct FastWriteWalReplay {
     pub rc_inc_uncertain_below_eid: ExtentId,
     pub rc_dec_uncertain_below_eid: ExtentId,
     pub live_count_uncertain: bool,
+    pub large_clones: crate::fast_clone_large::LargeCloneTrack,
+}
+
+pub(crate) fn maybe_evict_wal_dedup_on_dec(
+    eid: ExtentId,
+    wal_upserted: &AHashMap<ExtentId, ExtentRecord>,
+    wal_rc_deltas: &AHashMap<ExtentId, i64>,
+    wal_extents: &mut AHashMap<ExtentId, Option<ExtentRecord>>,
+    wal_dedup: &mut AHashMap<String, ExtentId>,
+    rc_dec_uncertain_below_eid: ExtentId,
+) {
+    if eid >= rc_dec_uncertain_below_eid {
+        if let Some(up) = wal_upserted.get(&eid) {
+            let rc_lb = (up.refcount as i64)
+                .saturating_add(wal_rc_deltas.get(&eid).copied().unwrap_or(0));
+            if rc_lb > 0 {
+                return;
+            }
+        }
+    }
+    if let Some(Some(prev)) = wal_extents.insert(eid, None) {
+        if wal_dedup.get(&prev.sha256_hex) == Some(&eid) {
+            wal_dedup.remove(&prev.sha256_hex);
+        }
+    } else {
+        wal_dedup.retain(|_, v| *v != eid);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -186,6 +212,7 @@ fn apply_wal_delta_to_maps(
     wal_upserted: &mut AHashMap<ExtentId, ExtentRecord>,
     wal_removed: &mut AHashSet<ExtentId>,
     wal_rc_deltas: &mut AHashMap<ExtentId, i64>,
+    rc_dec_uncertain_below_eid: ExtentId,
 ) {
     for &eid in &d.removed_extents {
         wal_removed.insert(eid);
@@ -214,13 +241,9 @@ fn apply_wal_delta_to_maps(
             *wal_rc_deltas.entry(eid).or_insert(0) += rd;
         }
         if rd < 0 {
-            if let Some(Some(prev)) = wal_extents.insert(eid, None) {
-                if wal_dedup.get(&prev.sha256_hex) == Some(&eid) {
-                    wal_dedup.remove(&prev.sha256_hex);
-                }
-            } else {
-                wal_dedup.retain(|_, v| *v != eid);
-            }
+            maybe_evict_wal_dedup_on_dec(
+                eid, wal_upserted, wal_rc_deltas, wal_extents, wal_dedup, rc_dec_uncertain_below_eid,
+            );
         }
     }
     *next_eid = (*next_eid).max(d.next_extent_id);
@@ -228,21 +251,43 @@ fn apply_wal_delta_to_maps(
     *dedup_saved = d.dedup_saved_bytes;
 }
 
-pub(crate) fn resolve_live_extent(
+pub(crate) enum DedupProbe {
+    Live(ExtentRecord),
+    Dead,
+    Uncertain,
+}
+
+pub(crate) fn probe_live_extent_for_dedup(
     file: &File,
     sb: &Superblock,
     hdr: &Rbin3Header,
     eid: ExtentId,
-    local_extents: &AHashMap<ExtentId, Option<ExtentRecord>>,
-    wal_extents: &AHashMap<ExtentId, Option<ExtentRecord>>,
-) -> RafsResult<Option<ExtentRecord>> {
-    if let Some(opt) = local_extents.get(&eid) {
-        return Ok(opt.clone());
+    wal: &FastWriteWalReplay,
+) -> RafsResult<DedupProbe> {
+    if wal.wal_removed.contains(&eid) {
+        return Ok(DedupProbe::Dead);
     }
-    if let Some(opt) = wal_extents.get(&eid) {
-        return Ok(opt.clone());
+    if eid < wal.rc_dec_uncertain_below_eid {
+        return Ok(DedupProbe::Uncertain);
     }
-    bsearch_extent_record_on_disk(file, sb, hdr, eid)
+    let base = if let Some(up) = wal.wal_upserted.get(&eid) {
+        Some(up.clone())
+    } else {
+        bsearch_extent_record_on_disk(file, sb, hdr, eid)?
+    };
+    let Some(mut rec) = base else {
+        return Ok(DedupProbe::Dead);
+    };
+    let delta = wal.wal_rc_deltas.get(&eid).copied().unwrap_or(0);
+    let rc_lb = (rec.refcount as i64).saturating_add(delta);
+    if rc_lb > 0 {
+        rec.refcount = rc_lb as u64;
+        return Ok(DedupProbe::Live(rec));
+    }
+    if eid < wal.rc_inc_uncertain_below_eid {
+        return Ok(DedupProbe::Uncertain);
+    }
+    Ok(DedupProbe::Dead)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -283,6 +328,19 @@ pub(crate) fn replay_wal_for_fast_write_opts(
             return Ok(None);
         }
     }
+    let init_eid = next_eid;
+    let mut pre_ckpt_full_snaps: AHashSet<String> = state
+        .snapshots
+        .iter()
+        .filter(|(_, sn)| sn.overlay_base_snap.is_none())
+        .map(|(k, _)| k.clone())
+        .collect();
+    let mut full_branch_post: crate::fast_rollback_chain::FullPostMap = AHashMap::new();
+    let mut post_ckpt_full_snaps: AHashMap<String, crate::branch_accounting::OwnExtentMap> = AHashMap::new();
+    let mut post_ckpt_full_branches: AHashSet<String> = AHashSet::new();
+    let mut imm_full_snaps: AHashSet<String> = AHashSet::new();
+    let mut unpaired_imm_bumps: usize = 0;
+    let mut other_pre_rc_inc = false;
     let mut next_off = sb.next_write_offset;
     let (mut last_seq, mut max_tx) = (sb.commit_seq, 0u64);
     let mut wal_extents: AHashMap<ExtentId, Option<ExtentRecord>> = AHashMap::new();
@@ -295,6 +353,7 @@ pub(crate) fn replay_wal_for_fast_write_opts(
     let mut rc_inc_uncertain_below_eid: ExtentId = 0;
     let mut rc_dec_uncertain_below_eid: ExtentId = 0;
     let mut live_count_uncertain = false;
+    let mut large_clones = crate::fast_clone_large::LargeCloneTrack::default();
 
     for rec in scan.records {
         last_seq = rec.commit_seq;
@@ -302,38 +361,33 @@ pub(crate) fn replay_wal_for_fast_write_opts(
         let Ok(mutation) = decode_wal_mutation(&rec.payload) else {
             return Ok(None);
         };
+        let inc_before_step = rc_inc_uncertain_below_eid;
+        let is_imm_snap_op = matches!(&mutation, WalMutation::CreateSnapshot { .. } | WalMutation::CreateCheckpoint { .. });
         match &mutation {
-            WalMutation::WriteFileBlocks { storage_delta, .. }
-            | WalMutation::ApplyNode { storage_delta, .. }
-            | WalMutation::RenamePath { storage_delta, .. }
+            WalMutation::WriteFileBlocks { branch, own_extents_delta, storage_delta, .. }
+            | WalMutation::ApplyNode { branch, own_extents_delta, storage_delta, .. } => {
+                large_clones.on_own_delta(branch, own_extents_delta, init_eid);
+                if let Some(d) = storage_delta { apply_wal_delta_to_maps(d, &mut next_eid, &mut next_off, &mut dedup_hits, &mut dedup_saved, &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas, rc_dec_uncertain_below_eid); }
+            }
+            WalMutation::RenamePath { storage_delta, .. }
             | WalMutation::Hardlink { storage_delta, .. } => {
                 if let Some(d) = storage_delta {
                     apply_wal_delta_to_maps(
                         d, &mut next_eid, &mut next_off, &mut dedup_hits, &mut dedup_saved,
-                        &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas,
+                        &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas, rc_dec_uncertain_below_eid,
                     );
                 }
             }
-            WalMutation::TruncateFile { branch: b, tail_delta, .. } => {
-                if let Some(d) = tail_delta {
+            WalMutation::TruncateFile { branch: b, tail_delta: delta_opt, .. }
+            | WalMutation::PunchHole { branch: b, edge_delta: delta_opt, .. } => {
+                if let Some(d) = delta_opt {
                     apply_wal_delta_to_maps(
                         d, &mut next_eid, &mut next_off, &mut dedup_hits, &mut dedup_saved,
-                        &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas,
+                        &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas, rc_dec_uncertain_below_eid,
                     );
                 }
                 uncertain_own_branches.insert(b.clone());
-                rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
-                rc_dec_uncertain_below_eid = rc_dec_uncertain_below_eid.max(next_eid);
-                live_count_uncertain = true;
-            }
-            WalMutation::PunchHole { branch: b, edge_delta, .. } => {
-                if let Some(d) = edge_delta {
-                    apply_wal_delta_to_maps(
-                        d, &mut next_eid, &mut next_off, &mut dedup_hits, &mut dedup_saved,
-                        &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas,
-                    );
-                }
-                uncertain_own_branches.insert(b.clone());
+                full_branch_post.insert(b.clone(), None);
                 rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
                 rc_dec_uncertain_below_eid = rc_dec_uncertain_below_eid.max(next_eid);
                 live_count_uncertain = true;
@@ -342,66 +396,49 @@ pub(crate) fn replay_wal_for_fast_write_opts(
                 if let Some(ref d) = op.storage_delta {
                     apply_wal_delta_to_maps(
                         d, &mut next_eid, &mut next_off, &mut dedup_hits, &mut dedup_saved,
-                        &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas,
+                        &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas, rc_dec_uncertain_below_eid,
                     );
                 }
-                if op.as_branch && !op.own_extents.is_empty() {
-                    uncertain_own_branches.insert(op.import_name.clone());
+                if op.as_branch {
+                    uncertain_own_branches.remove(&op.import_name);
+                    full_branch_post.remove(&op.import_name);
+                } else {
+                    uncertain_own_snaps.remove(&op.import_name);
                 }
             }
             WalMutation::ImportDirBatch(op) => {
                 if let Some(ref d) = op.storage_delta {
                     apply_wal_delta_to_maps(
                         d, &mut next_eid, &mut next_off, &mut dedup_hits, &mut dedup_saved,
-                        &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas,
+                        &mut wal_extents, &mut wal_dedup, &mut wal_upserted, &mut wal_removed, &mut wal_rc_deltas, rc_dec_uncertain_below_eid,
                     );
                 }
             }
             WalMutation::ReflinkRange { dst_branch, .. } => {
                 uncertain_own_branches.insert(dst_branch.clone());
+                full_branch_post.insert(dst_branch.clone(), None);
                 rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
                 rc_dec_uncertain_below_eid = rc_dec_uncertain_below_eid.max(next_eid);
                 live_count_uncertain = true;
             }
-            WalMutation::CreateSnapshot { meta, source_branch, .. } => {
-                if let Some(br) = state.branches.get(source_branch) {
-                    if br.overlay_base_snap.is_some() && !uncertain_own_branches.contains(source_branch) {
-                        for (&eid, &cnt) in &br.own_extents {
-                            if cnt > 0 && !wal_removed.contains(&eid) {
-                                *wal_rc_deltas.entry(eid).or_insert(0) += cnt as i64;
-                            }
-                        }
-                    } else {
-                        if br.overlay_base_snap.is_some() {
-                            uncertain_own_snaps.insert(meta.name.clone());
-                        }
-                        rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
-                    }
-                } else {
-                    uncertain_own_snaps.insert(meta.name.clone());
-                    rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
-                }
-            }
-            WalMutation::CreateCheckpoint { snap_meta, source_branch, .. } => {
-                if let Some(br) = state.branches.get(source_branch) {
-                    if br.overlay_base_snap.is_some() && !uncertain_own_branches.contains(source_branch) {
-                        for (&eid, &cnt) in &br.own_extents {
-                            if cnt > 0 && !wal_removed.contains(&eid) {
-                                *wal_rc_deltas.entry(eid).or_insert(0) += cnt as i64;
-                            }
-                        }
-                    } else {
-                        if br.overlay_base_snap.is_some() {
-                            uncertain_own_snaps.insert(snap_meta.name.clone());
-                        }
-                        rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
-                    }
-                } else {
-                    uncertain_own_snaps.insert(snap_meta.name.clone());
-                    rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
+            WalMutation::CreateSnapshot { meta, source_branch, .. }
+            | WalMutation::CreateCheckpoint { snap_meta: meta, source_branch, .. } => {
+                let before_inc = rc_inc_uncertain_below_eid;
+                large_clones.on_snap_create(source_branch, &meta.name);
+                crate::fast_full_snap::apply_snap_create_to_wal_maps(
+                    state, source_branch, &meta.name, init_eid, next_eid, &mut pre_ckpt_full_snaps,
+                    &uncertain_own_branches, &mut uncertain_own_snaps, &wal_removed, &mut wal_rc_deltas,
+                    &mut rc_inc_uncertain_below_eid, &full_branch_post, &mut post_ckpt_full_snaps,
+                );
+                if post_ckpt_full_snaps.contains_key(&meta.name) {
+                    if imm_full_snaps.insert(meta.name.clone()) { unpaired_imm_bumps += 1; }
+                } else if rc_inc_uncertain_below_eid > before_inc {
+                    other_pre_rc_inc = true;
                 }
             }
             WalMutation::ForkBranch { source_ref, meta, .. } => {
+                full_branch_post.remove(&meta.name);
+                large_clones.on_branch_fork(source_ref, &meta.name);
                 if let Some(sn) = state.snapshots.get(source_ref) {
                     if let Some(root_base) = sn.overlay_base_snap.as_deref() {
                         if state.snapshots.contains_key(root_base) && !uncertain_own_snaps.contains(source_ref) {
@@ -412,36 +449,53 @@ pub(crate) fn replay_wal_for_fast_write_opts(
                             }
                         } else {
                             uncertain_own_branches.insert(meta.name.clone());
+                            full_branch_post.insert(meta.name.clone(), None);
                             rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
                         }
                     }
                 } else {
+                    full_branch_post.insert(meta.name.clone(), None);
                     rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
                 }
             }
             WalMutation::DeleteBranch { name, .. } => {
+                let no_pre_dec = rc_dec_uncertain_below_eid == 0
+                    && !wal_removed.iter().any(|&e| e < init_eid)
+                    && !wal_rc_deltas.iter().any(|(&e, &d)| e < init_eid && d < 0)
+                    && !wal_upserted.keys().any(|&e| e < init_eid);
                 if let Some(br) = state.branches.get(name) {
                     let known_ov = br.overlay_base_snap.is_some()
                         && !uncertain_own_branches.contains(name)
                         && br.own_extents.keys().all(|&eid| eid >= rc_dec_uncertain_below_eid);
                     if known_ov {
+                        full_branch_post.remove(name);
+                        post_ckpt_full_branches.remove(name);
+                        large_clones.on_branch_clear(name);
                         for (&eid, &cnt) in &br.own_extents {
                             if cnt > 0 && !wal_removed.contains(&eid) {
                                 *wal_rc_deltas.entry(eid).or_insert(0) -= cnt as i64;
                             }
-                            if let Some(Some(prev)) = wal_extents.insert(eid, None) {
-                                if wal_dedup.get(&prev.sha256_hex) == Some(&eid) {
-                                    wal_dedup.remove(&prev.sha256_hex);
-                                }
-                            } else {
-                                wal_dedup.retain(|_, v| *v != eid);
-                            }
+                            maybe_evict_wal_dedup_on_dec(
+                                eid, &wal_upserted, &wal_rc_deltas, &mut wal_extents, &mut wal_dedup, rc_dec_uncertain_below_eid,
+                            );
                         }
+                    } else if br.overlay_base_snap.is_none()
+                        && crate::fast_full_cancel::try_cancel_delete_full_branch_wal(
+                            name, &mut post_ckpt_full_branches, &mut full_branch_post, no_pre_dec,
+                            &wal_removed, &mut wal_rc_deltas, &wal_upserted, &mut wal_extents, &mut wal_dedup,
+                            rc_dec_uncertain_below_eid,
+                        )
+                    {
                     } else {
+                        full_branch_post.remove(name);
+                        post_ckpt_full_branches.remove(name);
                         rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
                         rc_dec_uncertain_below_eid = rc_dec_uncertain_below_eid.max(next_eid);
                         live_count_uncertain = true;
                     }
+                } else {
+                    full_branch_post.remove(name);
+                    post_ckpt_full_branches.remove(name);
                 }
             }
             WalMutation::MetaPolicy { op, .. } => match op {
@@ -464,22 +518,48 @@ pub(crate) fn replay_wal_for_fast_write_opts(
                                 rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
                                 for (m, _, _) in branches {
                                     uncertain_own_branches.insert(m.name.clone());
+                                    full_branch_post.insert(m.name.clone(), None);
                                 }
                             }
                         }
                     } else {
                         rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
+                        for (m, _, _) in branches {
+                            full_branch_post.insert(m.name.clone(), None);
+                        }
                     }
                 }
-                MetaPolicyOp::CloneFile { branch: b, .. }
-                | MetaPolicyOp::ResetBranch { name: b, .. }
-                | MetaPolicyOp::RollbackBranch { branch: b, .. } => {
-                    uncertain_own_branches.insert(b.clone());
-                    rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
-                    rc_dec_uncertain_below_eid = rc_dec_uncertain_below_eid.max(next_eid);
-                    live_count_uncertain = true;
+                MetaPolicyOp::CloneFile { .. } => {}
+                MetaPolicyOp::ResetBranch { name, base_snap_name } => {
+                    crate::fast_clone_reset::apply_reset_branch_to_wal_maps(
+                        state, name, base_snap_name, next_eid,
+                        &mut uncertain_own_branches, &uncertain_own_snaps,
+                        &wal_upserted, &mut wal_extents, &mut wal_dedup, &wal_removed, &mut wal_rc_deltas,
+                        &mut rc_inc_uncertain_below_eid, &mut rc_dec_uncertain_below_eid,
+                        &mut live_count_uncertain, &mut full_branch_post, &mut large_clones,
+                    );
+                }
+                MetaPolicyOp::RollbackBranch { branch, target_snapshot, safety_snap_name, .. } => {
+                    let old_is_full = state.branches.get(branch).map(|b| b.overlay_base_snap.is_none()).unwrap_or(false);
+                    let old_tgt_post = crate::fast_rollback_chain::known_branch_post_extents(
+                        state, branch, init_eid, &pre_ckpt_full_snaps, &uncertain_own_branches, &full_branch_post,
+                    );
+                    let old_root = state.branches.get(branch).map(|b| std::sync::Arc::clone(&b.tree.root));
+                    let tgt_root = state.snapshots.get(target_snapshot).map(|s| std::sync::Arc::clone(&s.tree.root));
+                    crate::fast_full_cancel::register_safety_full_snap_wal(
+                        old_is_full, safety_snap_name, old_tgt_post, old_root.as_ref(), tgt_root.as_ref(),
+                        buf, blk_slices, init_eid, &mut post_ckpt_full_snaps,
+                    )?;
+                    crate::fast_rollback_chain::apply_rollback_branch_to_wal_maps(
+                        state, branch, target_snapshot, safety_snap_name, init_eid, next_eid,
+                        &pre_ckpt_full_snaps, &mut uncertain_own_branches, &mut uncertain_own_snaps,
+                        &wal_removed, &mut wal_rc_deltas, &mut rc_inc_uncertain_below_eid,
+                        &mut full_branch_post,
+                    );
                 }
                 MetaPolicyOp::DeleteSnapshot { name, .. } => {
+                    pre_ckpt_full_snaps.remove(name);
+                    large_clones.on_snap_delete(name);
                     let has_dep = state.branches.values().any(|b| b.overlay_base_snap.as_deref() == Some(name.as_str()))
                         || state.snapshots.values().any(|sn| sn.overlay_base_snap.as_deref() == Some(name.as_str()));
                     let known_ov = !has_dep && state.snapshots.get(name).map(|sn| {
@@ -487,25 +567,58 @@ pub(crate) fn replay_wal_for_fast_write_opts(
                             && !uncertain_own_snaps.contains(name)
                             && sn.own_extents.keys().all(|&eid| eid >= rc_dec_uncertain_below_eid)
                     }).unwrap_or(false);
+                    let was_imm = imm_full_snaps.remove(name);
+                    let basic_ok = rc_dec_uncertain_below_eid == 0
+                        && !wal_removed.iter().any(|&e| e < init_eid)
+                        && !wal_upserted.keys().any(|&e| e < init_eid);
+                    let pre_dec_ok = if !basic_ok {
+                        false
+                    } else if !wal_rc_deltas.iter().any(|(&e, &d)| e < init_eid && d < 0) {
+                        true
+                    } else if was_imm {
+                        crate::fast_full_cancel::pre_ckpt_decs_survive_on_disk(file, sb, init_eid, &wal_rc_deltas)?
+                    } else {
+                        false
+                    };
+                    let paired_full_post = if !has_dep && pre_dec_ok {
+                        post_ckpt_full_snaps.remove(name)
+                    } else {
+                        post_ckpt_full_snaps.remove(name);
+                        None
+                    };
+                    if paired_full_post.is_some() && was_imm {
+                        unpaired_imm_bumps = unpaired_imm_bumps.saturating_sub(1);
+                        if unpaired_imm_bumps == 0 && !other_pre_rc_inc && rc_inc_uncertain_below_eid <= init_eid {
+                            rc_inc_uncertain_below_eid = 0;
+                        }
+                    } else if was_imm {
+                        other_pre_rc_inc = true;
+                    }
                     if known_ov {
                         if let Some(sn) = state.snapshots.get(name) {
                             for (&eid, &cnt) in &sn.own_extents {
                                 if cnt > 0 && !wal_removed.contains(&eid) {
                                     *wal_rc_deltas.entry(eid).or_insert(0) -= cnt as i64;
                                 }
-                                if let Some(Some(prev)) = wal_extents.insert(eid, None) {
-                                    if wal_dedup.get(&prev.sha256_hex) == Some(&eid) {
-                                        wal_dedup.remove(&prev.sha256_hex);
-                                    }
-                                } else {
-                                    wal_dedup.retain(|_, v| *v != eid);
-                                }
+                                maybe_evict_wal_dedup_on_dec(
+                                    eid, &wal_upserted, &wal_rc_deltas, &mut wal_extents, &mut wal_dedup, rc_dec_uncertain_below_eid,
+                                );
                             }
+                        }
+                    } else if let Some(post_map) = paired_full_post {
+                        for (&eid, &cnt) in &post_map {
+                            if cnt > 0 && !wal_removed.contains(&eid) {
+                                *wal_rc_deltas.entry(eid).or_insert(0) -= cnt as i64;
+                            }
+                            maybe_evict_wal_dedup_on_dec(
+                                eid, &wal_upserted, &wal_rc_deltas, &mut wal_extents, &mut wal_dedup, rc_dec_uncertain_below_eid,
+                            );
                         }
                     } else {
                         for (bn, b) in &state.branches {
                             if b.overlay_base_snap.as_deref() == Some(name.as_str()) {
                                 uncertain_own_branches.insert(bn.clone());
+                                full_branch_post.insert(bn.clone(), None);
                             }
                         }
                         for (sn_k, sn_v) in &state.snapshots {
@@ -518,17 +631,113 @@ pub(crate) fn replay_wal_for_fast_write_opts(
                         live_count_uncertain = true;
                     }
                 }
-                MetaPolicyOp::PromoteBranch(_)
-                | MetaPolicyOp::MergeBranch(_) => {
-                    rc_inc_uncertain_below_eid = rc_inc_uncertain_below_eid.max(next_eid);
-                    rc_dec_uncertain_below_eid = rc_dec_uncertain_below_eid.max(next_eid);
-                    live_count_uncertain = true;
+                MetaPolicyOp::PromoteBranch(op) => {
+                    if uncertain_own_branches.contains(&op.target_branch) {
+                        uncertain_own_snaps.insert(op.safety_snap_name.clone());
+                    } else {
+                        uncertain_own_snaps.remove(&op.safety_snap_name);
+                    }
+                    let old_is_full = state.branches.get(&op.target_branch).map(|b| b.overlay_base_snap.is_none()).unwrap_or(false);
+                    if !old_is_full && state.branches.contains_key(&op.target_branch) {
+                        post_ckpt_full_branches.insert(op.target_branch.clone());
+                    }
+                    let old_tgt_post = crate::fast_rollback_chain::known_branch_post_extents(
+                        state, &op.target_branch, init_eid, &pre_ckpt_full_snaps, &uncertain_own_branches, &full_branch_post,
+                    );
+                    let old_root = state.branches.get(&op.target_branch).map(|b| std::sync::Arc::clone(&b.tree.root));
+                    let src_root = state.branches.get(&op.source_branch).map(|b| std::sync::Arc::clone(&b.tree.root));
+                    crate::fast_full_cancel::register_safety_full_snap_wal(
+                        old_is_full, &op.safety_snap_name, old_tgt_post, old_root.as_ref(), src_root.as_ref(),
+                        buf, blk_slices, init_eid, &mut post_ckpt_full_snaps,
+                    )?;
+                    crate::fast_rollback_chain::apply_promote_post_to_wal_maps(
+                        state, &op.source_branch, &op.target_branch, init_eid, next_eid,
+                        &pre_ckpt_full_snaps, &mut uncertain_own_branches, &wal_removed,
+                        &mut wal_rc_deltas, &mut rc_inc_uncertain_below_eid, &mut full_branch_post,
+                    );
                 }
+                MetaPolicyOp::MergeBranch(_) => {}
             },
             WalMutation::SetNodeMeta { .. } => {}
         }
+        let full_mut_ctx = match &mutation {
+            WalMutation::WriteFileBlocks { branch, .. }
+            | WalMutation::ApplyNode { branch, .. }
+            | WalMutation::RenamePath { branch, .. }
+            | WalMutation::Hardlink { branch, .. } => state.branches.get(branch)
+                .filter(|b| b.overlay_base_snap.is_none())
+                .map(|b| (branch.clone(), std::sync::Arc::clone(&b.tree.root))),
+            WalMutation::ImportDirBatch(op) => state.branches.get(&op.branch)
+                .filter(|b| b.overlay_base_snap.is_none())
+                .map(|b| (op.branch.clone(), std::sync::Arc::clone(&b.tree.root))),
+            _ => None,
+        };
+        let merge_ctx = if let WalMutation::MetaPolicy { op: MetaPolicyOp::MergeBranch(op), .. } = &mutation {
+            let tgt_name = op.target_branch.clone();
+            if uncertain_own_branches.contains(&tgt_name) {
+                uncertain_own_snaps.insert(op.safety_snap_name.clone());
+            } else {
+                uncertain_own_snaps.remove(&op.safety_snap_name);
+            }
+            let old_is_full = state.branches.get(&tgt_name).map(|b| b.overlay_base_snap.is_none()).unwrap_or(false);
+            if !old_is_full && state.branches.contains_key(&tgt_name) {
+                post_ckpt_full_branches.insert(tgt_name.clone());
+            }
+            let old_tgt_post = crate::fast_rollback_chain::known_branch_post_extents(
+                state, &tgt_name, init_eid, &pre_ckpt_full_snaps, &uncertain_own_branches, &full_branch_post,
+            );
+            let src_known = crate::fast_rollback_chain::known_branch_post_extents(
+                state, &op.source_branch, init_eid, &pre_ckpt_full_snaps, &uncertain_own_branches, &full_branch_post,
+            ).is_some();
+            let old_root = state.branches.get(&tgt_name).map(|t| std::sync::Arc::clone(&t.tree.root));
+            Some((tgt_name, old_is_full, op.safety_snap_name.clone(), old_tgt_post, src_known, old_root))
+        } else {
+            None
+        };
+        let clone_own_upd = if let WalMutation::MetaPolicy {
+            op: MetaPolicyOp::CloneFile { branch, src_path, dst_path }, ..
+        } = &mutation {
+            crate::fast_clone_reset::apply_clone_file_to_wal_maps(
+                state, branch, src_path, dst_path, buf, blk_slices, init_eid, next_eid,
+                &mut uncertain_own_branches, &wal_upserted, &mut wal_extents, &mut wal_dedup, &wal_removed,
+                &mut wal_rc_deltas, &mut rc_inc_uncertain_below_eid, &mut rc_dec_uncertain_below_eid,
+                &mut live_count_uncertain, &mut full_branch_post, &mut large_clones,
+            )?
+        } else {
+            None
+        };
         if !try_replay_wal_tree_only(state, mutation, Some((buf, blk_slices)))? {
             return Ok(None);
+        }
+        if let Some((cb, next_own)) = clone_own_upd {
+            if let Some(br) = state.branches.get_mut(&cb) {
+                br.own_extents = next_own;
+            }
+        }
+        if let Some((fb, old_root)) = full_mut_ctx {
+            if let Some(new_br) = state.branches.get(&fb) {
+                if new_br.overlay_base_snap.is_none() {
+                    crate::fast_rollback_chain::update_full_branch_post_from_diff(
+                        &mut full_branch_post, &fb, &old_root, &new_br.tree.root, blk_slices, init_eid,
+                    );
+                }
+            }
+        }
+        if let Some((tgt_name, old_is_full, safety_name, old_tgt_post, src_known, old_root_opt)) = merge_ctx {
+            crate::fast_full_cancel::register_safety_full_snap_wal(
+                old_is_full, &safety_name, old_tgt_post.clone(), old_root_opt.as_ref(),
+                state.branches.get(&tgt_name).map(|t| &t.tree.root),
+                buf, blk_slices, init_eid, &mut post_ckpt_full_snaps,
+            )?;
+            crate::fast_rollback_chain::apply_merge_post_to_wal_maps(
+                &tgt_name, old_tgt_post, src_known, old_root_opt,
+                state.branches.get(&tgt_name).map(|t| &t.tree.root),
+                blk_slices, init_eid, next_eid, &mut uncertain_own_branches, &wal_removed,
+                &mut wal_rc_deltas, &mut rc_inc_uncertain_below_eid, &mut full_branch_post,
+            );
+        }
+        if !is_imm_snap_op && rc_inc_uncertain_below_eid > inc_before_step {
+            other_pre_rc_inc = true;
         }
     }
     Ok(Some(FastWriteWalReplay {
@@ -539,7 +748,6 @@ pub(crate) fn replay_wal_for_fast_write_opts(
         next_off,
         dedup_hits,
         dedup_saved,
-        wal_extents,
         wal_dedup,
         uncertain_own_branches,
         uncertain_own_snaps,
@@ -549,6 +757,7 @@ pub(crate) fn replay_wal_for_fast_write_opts(
         rc_inc_uncertain_below_eid,
         rc_dec_uncertain_below_eid,
         live_count_uncertain,
+        large_clones,
     }))
 }
 

@@ -219,10 +219,10 @@ pub(crate) fn collect_subtree_blk_slices(
     node: &Arc<FsNode>,
     prefix: &str,
     slices: &BlkSliceMap,
-    out: &mut Vec<(String, (usize, u32))>,
+    out: &mut Vec<(String, crate::tree_reader::LazyBlockRef)>,
 ) {
-    if let Some(&sl) = slices.get(&Arc::as_ptr(node)) {
-        out.push((prefix.to_string(), sl));
+    if let Some(sl) = slices.get(&Arc::as_ptr(node)) {
+        out.push((prefix.to_string(), sl.clone()));
     }
     if let NodeKind::Dir { entries } = &node.kind {
         for (name, child) in entries {

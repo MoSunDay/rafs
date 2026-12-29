@@ -73,13 +73,16 @@ pub(crate) fn truncate_file_cow_in_place_wal_info(
     Option<(u64, BlockRef)>,
     Option<StorageDeltaRecord>,
 )> {
+    if new_size > i64::MAX as u64 {
+        return Err(RafsError::FileTooLarge("truncate size exceeds i64::MAX".into()));
+    }
     let comps = split_path_components(path)?;
     validate_parent_dir_exists(&tree.root, &comps)?;
 
     let (old_size, tail_update, tail_delta) = {
         let node = lookup_node_ref(&tree.root, &comps)?;
         let NodeKind::File { size, blocks, .. } = &node.kind else {
-            return Err(RafsError::IsADirectory(format!("'{path}' is not a regular file")));
+            return Err(crate::fast_bugfix_r18::non_file_kind_err(&node.kind, path));
         };
         if new_size == *size {
             let existing = lookup_node(tree, path)?;
@@ -148,7 +151,7 @@ pub(crate) fn apply_wal_truncate_in_place(
     let (old_size, tail_update) = {
         let node = lookup_node_ref(&tree.root, &comps)?;
         let NodeKind::File { size, blocks, .. } = &node.kind else {
-            return Err(RafsError::IsADirectory(format!("'{path}' is not a regular file")));
+            return Err(crate::fast_bugfix_r18::non_file_kind_err(&node.kind, path));
         };
         if new_size == *size {
             return lookup_node(tree, path);

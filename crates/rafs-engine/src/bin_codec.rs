@@ -247,6 +247,9 @@ pub fn encode_volume_rbin3(store: &StorageState, state: &VolumeState) -> RafsRes
         crate::dedup_index_disk::append_sorted_dedup_index(&mut out, &store.dedup_index)?;
         flags |= crate::dedup_index_disk::RBIN3_FLAG_DEDUP_INDEX;
     }
+    if crate::fast_large_write::append_large_file_chunk_hashes(&mut out, &ordered)? {
+        flags |= crate::fast_large_write::RBIN3_FLAG_CHUNK_HASHES;
+    }
     push_u32(&mut hdr, tail_crc32c);
     push_u32(&mut hdr, flags);
     out[5..49].copy_from_slice(&hdr);

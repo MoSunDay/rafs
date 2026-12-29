@@ -18,7 +18,7 @@ pub use extent_cache::{
 pub use extent_store::{
     decode_verify_extent_slice_crc, decode_verify_extent_slice_full, decode_verify_extent_slice_meta, ExtentReadMeta, export_storage_catalog, get_extent, get_extent_cached, put_extent, put_extent_prehashed, put_extents_batch_prehashed, put_extents_batch_prehashed_slices,
     read_checkpoint_blob, read_extent_into_buf_verified_full, read_extent_raw_verified_crc, read_extent_raw_verified_full,
-    restore_storage_catalog, verify_extent, verify_extent_raw_full, write_checkpoint_blob, PrehashedBlock, PrehashedSlice, EXTENT_ALIGN,
+    restore_storage_catalog, verify_extent, verify_extent_raw_full, write_checkpoint_blob, write_checkpoint_blob_with, PrehashedBlock, PrehashedSlice, EXTENT_ALIGN,
 };
 pub use recovery::{open_storage_rw_header, probe_storage_readonly_header, recover_storage, recover_storage_readonly, seal_recovered_tail, RecoveryReport};
 pub use refcount::{

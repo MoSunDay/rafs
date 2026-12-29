@@ -128,6 +128,9 @@ pub fn symlink_in_place(
     target: &str,
     now: u64,
 ) -> RafsResult<Arc<FsNode>> {
+    if target.is_empty() {
+        return Err(RafsError::NotFound("symlink target cannot be empty".into()));
+    }
     let comps = split_path_components(norm_path)?;
     if comps.is_empty() {
         return Err(RafsError::AlreadyExists("root '/' already exists".into()));

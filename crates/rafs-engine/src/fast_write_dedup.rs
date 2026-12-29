@@ -1,8 +1,9 @@
 use crate::bin_codec::{RBIN3_FLAG_EXTENTS_SORTED, RBIN3_HEADER_SIZE};
 use crate::cow_io::WriteSummary;
 use crate::dedup_index_disk::{
-    lookup_dedup_sha256_on_disk, read_verified_extent_payload_from_file,
-    replay_wal_for_fast_write, resolve_live_extent, RBIN3_FLAG_DEDUP_INDEX,
+    bsearch_extent_record_on_disk, lookup_dedup_sha256_on_disk, probe_live_extent_for_dedup,
+    read_verified_extent_payload_from_file, replay_wal_for_fast_write,
+    DedupProbe, RBIN3_FLAG_DEDUP_INDEX,
 };
 use crate::fast_quota_inspect::check_fast_overlay_exclusive_quota;
 use crate::guardrail::{enforce_guardrails, GuardOp};
@@ -42,6 +43,9 @@ pub fn try_fast_write_file_v2(
     if data.len() > MAX_FAST_WRITE_BYTES {
         return Ok(None);
     }
+    if offset.checked_add(data.len() as u64).map_or(true, |e| e > i64::MAX as u64) {
+        return Err(RafsError::FileTooLarge("write range exceeds i64::MAX".into()));
+    }
     let norm = normalize_path(file_path)?;
     let comps = split_path_components(&norm)?;
     if comps.is_empty() {
@@ -64,6 +68,7 @@ pub fn try_fast_write_file_v2(
     {
         return Ok(None);
     }
+    let ckpt_br_root = state.branches.get(branch).map(|b| std::sync::Arc::clone(&b.tree.root));
     let Some(mut wal) = replay_wal_for_fast_write(
         &file, &sb, &mut state, &buf, &mut blk_slices, init_eid, init_hits, init_saved,
     )? else {
@@ -76,24 +81,29 @@ pub fn try_fast_write_file_v2(
     let br = &state.branches[branch];
     validate_parent_dir_exists(&br.tree.root, &comps)?;
 
-    let (inode_id, next_inode_id, mode, uid, gid, xattrs, add_ino, old_size, old_blocks, old_hash) =
+    let (inode_id, next_inode_id, mode, uid, gid, xattrs, add_ino, old_size, old_blocks, old_hash, large_slice) =
         match lookup_node(&br.tree, &norm) {
             Ok(node) => match &node.kind {
                 NodeKind::File { size, .. } if node.nlink == 1 && *size <= MAX_FAST_OVERWRITE_OLD_SIZE => {
                     let blks = if *size == 0 {
                         BTreeMap::new()
                     } else {
-                        if (hdr.flags & RBIN3_FLAG_EXTENTS_SORTED) == 0 {
-                            return Ok(None);
-                        }
-                        if br.overlay_base_snap.is_some() && wal.uncertain_own_branches.contains(branch) {
-                            return Ok(None);
-                        }
+                        if (hdr.flags & RBIN3_FLAG_EXTENTS_SORTED) == 0 { return Ok(None); }
+                        if br.overlay_base_snap.is_some() && wal.uncertain_own_branches.contains(branch) { return Ok(None); }
                         resolve_node_blocks(&node, &buf, &blk_slices)?
                     };
                     (
                         node.inode_id, br.tree.next_inode_id, node.mode, node.uid, node.gid,
-                        node.xattrs.clone(), 0u64, *size, blks, Some(node.tree_hash.clone()),
+                        node.xattrs.clone(), 0u64, *size, blks, Some(node.tree_hash.clone()), None,
+                    )
+                }
+                NodeKind::File { size, blocks, content_hash } if node.nlink == 1 && blocks.is_empty() && data.len() as u64 <= MAX_FAST_OVERWRITE_OLD_SIZE => {
+                    if (hdr.flags & RBIN3_FLAG_EXTENTS_SORTED) == 0 { return Ok(None); }
+                    if br.overlay_base_snap.is_some() && wal.uncertain_own_branches.contains(branch) { return Ok(None); }
+                    let Some((blks, lbase)) = crate::fast_large_delta::prepare_large_write_base(&node, content_hash, &buf, &blk_slices, offset, data.len())? else { return Ok(None); };
+                    (
+                        node.inode_id, br.tree.next_inode_id, node.mode, node.uid, node.gid,
+                        node.xattrs.clone(), 0u64, *size, blks, Some(node.tree_hash.clone()), Some(lbase),
                     )
                 }
                 NodeKind::Dir { .. } => return Err(RafsError::IsADirectory(format!("'{norm}' is a directory"))),
@@ -102,14 +112,14 @@ pub fn try_fast_write_file_v2(
             },
             Err(RafsError::NotFound(_)) if create_if_missing => (
                 br.tree.next_inode_id, br.tree.next_inode_id + 1, 0o644, 0, 0,
-                BTreeMap::new(), 1u64, 0u64, BTreeMap::new(), None,
+                BTreeMap::new(), 1u64, 0u64, BTreeMap::new(), None, None,
             ),
             Err(e) => return Err(e),
         };
 
     if br.meta.quota.max_exclusive_bytes.is_some()
         && check_fast_overlay_exclusive_quota(
-            &file, &sb, &hdr, &state, &wal, branch, &old_blocks, offset, data,
+            &file, &sb, &hdr, &state, &wal, &buf, &blk_slices, init_eid, ckpt_br_root.as_ref(), branch, &old_blocks, offset, data,
         )?
         .is_none()
     {
@@ -141,7 +151,6 @@ pub fn try_fast_write_file_v2(
     let first_off = align_up(wal.next_off, EXTENT_ALIGN);
     let mut batch_buf: Vec<u8> = Vec::new();
     let mut pos = 0usize;
-    let empty_local: AHashMap<ExtentId, Option<ExtentRecord>> = AHashMap::new();
 
     while pos < data.len() {
         let cur = offset + pos as u64;
@@ -151,9 +160,14 @@ pub fn try_fast_write_file_v2(
 
         let mut blk_buf = if !(in_blk == 0 && take == BLOCK_SIZE) {
             if let Some(old_ref) = blocks_map.get(&blk_idx) {
-                let Some(old_rec) = resolve_live_extent(
-                    &file, &sb, &hdr, old_ref.extent_id, &empty_local, &wal.wal_extents,
-                )? else {
+                let old_rec_opt = if wal.wal_removed.contains(&old_ref.extent_id) {
+                    None
+                } else if let Some(up) = wal.wal_upserted.get(&old_ref.extent_id) {
+                    Some(up.clone())
+                } else {
+                    bsearch_extent_record_on_disk(&file, &sb, &hdr, old_ref.extent_id)?
+                };
+                let Some(old_rec) = old_rec_opt else {
                     return Ok(None);
                 };
                 let mut prev = read_verified_extent_payload_from_file(&file, &old_rec)?;
@@ -190,10 +204,14 @@ pub fn try_fast_write_file_v2(
                 };
                 let mut existing_hit = None;
                 if let Some(eid) = cand_eid {
-                    if let Some(rec) = resolve_live_extent(&file, &sb, &hdr, eid, &empty_local, &wal.wal_extents)? {
-                        if rec.refcount > 0 && rec.sha256_hex == sha_hex && rec.payload_len == blk_buf.len() as u32 {
+                    match probe_live_extent_for_dedup(&file, &sb, &hdr, eid, &wal)? {
+                        DedupProbe::Live(rec)
+                            if rec.sha256_hex == sha_hex && rec.payload_len == blk_buf.len() as u32 =>
+                        {
                             existing_hit = Some(eid);
                         }
+                        DedupProbe::Uncertain => return Ok(None),
+                        _ => {}
                     }
                 }
                 if let Some(eid) = existing_hit {
@@ -257,21 +275,11 @@ pub fn try_fast_write_file_v2(
         pos += take;
     }
 
-    for old_eid in replaced_extents {
-        let should_dec = if is_overlay {
-            if let Some(cur) = local_own.get_mut(&old_eid) {
-                if *cur <= 1 { local_own.remove(&old_eid); } else { *cur -= 1; }
-                *own_delta_map.entry(old_eid).or_insert(0) -= 1;
-                true
-            } else {
-                false
-            }
-        } else {
-            true
-        };
-        if should_dec {
-            *refcount_delta_map.entry(old_eid).or_insert(0) -= 1;
-        }
+    if crate::fast_clone_large::apply_replaced_extents_with_clones(
+        is_overlay, branch, init_eid, &replaced_extents,
+        &mut local_own, &mut own_delta_map, &mut refcount_delta_map, &wal.large_clones,
+    ).is_none() {
+        return Ok(None);
     }
 
     let new_size = if data.is_empty() {
@@ -279,7 +287,18 @@ pub fn try_fast_write_file_v2(
     } else {
         old_size.max(offset.saturating_add(data.len() as u64))
     };
-    let content_hash = compute_file_content_hash(new_size, &blocks_map);
+    let content_hash = match large_slice {
+        Some(ref lbase) => match crate::fast_large_delta::compute_large_file_content_hash_with_overlay(
+            &file, &sb, &hdr, &buf, lbase, new_size, &updated_blocks,
+        )? {
+            Some(h) => h,
+            None => return Ok(None),
+        },
+        None => {
+            if !crate::fast_bugfix_r18::hydrate_missing_block_shas(&mut blocks_map, &file, &sb, &hdr, &wal)? { return Ok(None); }
+            compute_file_content_hash(new_size, &blocks_map)
+        }
+    };
     let kind_for_hash = NodeKind::File {
         size: new_size, blocks: BlockMap::from(blocks_map), content_hash: content_hash.clone(),
     };

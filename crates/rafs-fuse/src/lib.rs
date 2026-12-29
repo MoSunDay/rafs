@@ -3,6 +3,7 @@ pub mod abi_util;
 pub mod detached_fh;
 pub mod dispatch_read;
 pub mod dispatch_write;
+pub mod fuse_validate;
 pub mod inode_map;
 pub mod mount;
 pub mod server;

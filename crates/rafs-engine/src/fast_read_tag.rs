@@ -249,7 +249,7 @@ fn try_read_file_fast(path: &Path, ref_name: &str, file_path: &str) -> RafsResul
     let tree = resolve_ref_tree(&state, ref_name)?;
     let node = lookup_node(tree, file_path)?;
     let NodeKind::File { size, .. } = &node.kind else {
-        return Err(RafsError::IsADirectory(format!("'{file_path}' is not a regular file")));
+        return Err(crate::fast_bugfix_r18::non_file_kind_err(&node.kind, file_path));
     };
     if *size == 0 {
         return Ok(Some(Vec::new()));

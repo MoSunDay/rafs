@@ -133,6 +133,8 @@ pub(crate) struct FastRefView {
     pub init_next_extent_id: u64,
     pub pre_ckpt_rc_inc: bool,
     pub pre_ckpt_rc_dec: bool,
+    pub post_ckpt_full_snaps: ahash::AHashSet<String>,
+    pub post_ckpt_full_branches: ahash::AHashSet<String>,
 }
 
 pub(crate) struct FastBranchView {
@@ -142,6 +144,7 @@ pub(crate) struct FastBranchView {
     pub own_extents_empty: bool,
     pub own_has_pre_ckpt: bool,
     pub metrics: Option<BinRefMetrics>,
+    pub ckpt_metrics: Option<BinRefMetrics>,
 }
 
 pub(crate) struct FastSnapView {
@@ -225,14 +228,20 @@ fn apply_meta_policy_to_view(view: &mut FastRefView, op: MetaPolicyOp, ts: u64) 
                 view.branches.insert(meta.name.clone(), FastBranchView {
                     meta, ancestor_snapshots, overlay_base_snap: ov_base.clone(),
                     own_extents_empty: ov_empty, own_has_pre_ckpt: has_pre, metrics: base_m.clone(),
+                    ckpt_metrics: None,
                 });
             }
         }
         MetaPolicyOp::DeleteSnapshot { name, .. } => {
+            let has_dep = view.branches.values().any(|b| b.overlay_base_snap.as_deref() == Some(name.as_str()))
+                || view.snapshots.values().any(|s| s.overlay_base_snap.as_deref() == Some(name.as_str()));
+            let paired_post_full = view.post_ckpt_full_snaps.remove(&name) && !has_dep && !view.pre_ckpt_rc_dec;
             if let Some(old) = view.snapshots.remove(&name) {
                 if !(old.overlay_base_snap.is_some() && old.own_extents_empty) {
                     view.refcounts_mutated = true;
-                    view.pre_ckpt_rc_dec = true;
+                    if !paired_post_full {
+                        view.pre_ckpt_rc_dec = true;
+                    }
                 }
             }
             for b in view.branches.values_mut() {
@@ -247,13 +256,31 @@ fn apply_meta_policy_to_view(view: &mut FastRefView, op: MetaPolicyOp, ts: u64) 
             }
         }
         MetaPolicyOp::ResetBranch { name, base_snap_name } => {
-            view.refcounts_mutated = true;
-            view.pre_ckpt_rc_inc = true;
-            view.pre_ckpt_rc_dec = true;
-            let full_base = view.snapshots.get(&base_snap_name).map(|s| s.overlay_base_snap.is_none()).unwrap_or(false);
+            let (old_ov_no_pre, old_ov_empty) = view.branches.get(&name).map(|b| (
+                b.overlay_base_snap.is_some() && !b.own_has_pre_ckpt,
+                b.overlay_base_snap.is_some() && b.own_extents_empty,
+            )).unwrap_or((false, false));
+            let (ov_base, ov_empty, base_m) = match view.snapshots.get(&base_snap_name) {
+                Some(s) if s.overlay_base_snap.is_none() => (
+                    Some(base_snap_name.clone()), true, s.metrics.as_ref().map(overlay_metrics_from_base),
+                ),
+                Some(s) => match s.overlay_base_snap.as_deref() {
+                    Some(rb) if view.snapshots.contains_key(rb) => (
+                        Some(rb.to_string()),
+                        s.own_extents_empty,
+                        if s.own_extents_empty { s.metrics.as_ref().map(overlay_metrics_from_base) } else { None },
+                    ),
+                    _ => (None, false, None),
+                },
+                None => (None, false, None),
+            };
+            if !old_ov_empty || !ov_empty { view.refcounts_mutated = true; }
+            if !ov_empty { view.pre_ckpt_rc_inc = true; }
+            if !old_ov_no_pre { view.pre_ckpt_rc_dec = true; }
             if let Some(b) = view.branches.get_mut(&name) {
-                b.overlay_base_snap = if full_base { Some(base_snap_name) } else { None };
-                b.own_extents_empty = full_base; b.own_has_pre_ckpt = !full_base; b.metrics = None; b.meta.updated_at_ms = ts;
+                b.overlay_base_snap = ov_base;
+                b.own_extents_empty = ov_empty; b.own_has_pre_ckpt = !ov_empty;
+                b.metrics = base_m; b.meta.updated_at_ms = ts;
             }
         }
         MetaPolicyOp::CloneFile { branch, .. } => {
@@ -263,8 +290,9 @@ fn apply_meta_policy_to_view(view: &mut FastRefView, op: MetaPolicyOp, ts: u64) 
         }
         MetaPolicyOp::PromoteBranch(op) => {
             bump_audit(view, Some(op.safety_audit)); bump_audit(view, Some(op.promote_audit));
-            view.pre_ckpt_rc_inc = true; view.pre_ckpt_rc_dec = true;
+            view.pre_ckpt_rc_inc = true;
             let ov = view.branches.get(&op.target_branch).and_then(|b| b.overlay_base_snap.clone());
+            if ov.is_some() { view.post_ckpt_full_branches.insert(op.target_branch.clone()); }
             view.snapshots.insert(op.safety_snap_name, FastSnapView {
                 meta: op.safety_snap_meta, overlay_base_snap: ov, own_extents_empty: false, metrics: None,
             });
@@ -273,23 +301,70 @@ fn apply_meta_policy_to_view(view: &mut FastRefView, op: MetaPolicyOp, ts: u64) 
         }
         MetaPolicyOp::MergeBranch(op) => {
             bump_audit(view, Some(op.safety_audit)); bump_audit(view, Some(op.merge_audit));
-            view.pre_ckpt_rc_inc = true; view.pre_ckpt_rc_dec = true;
+            view.pre_ckpt_rc_inc = true;
             let ov = view.branches.get(&op.target_branch).and_then(|b| b.overlay_base_snap.clone());
+            if ov.is_some() { view.post_ckpt_full_branches.insert(op.target_branch.clone()); }
             view.snapshots.insert(op.safety_snap_name, FastSnapView {
                 meta: op.safety_snap_meta, overlay_base_snap: ov, own_extents_empty: false, metrics: None,
             });
             if let Some(b) = view.branches.get_mut(&op.target_branch) { b.own_has_pre_ckpt = true; }
             mark_branch_mutated(view, &op.target_branch, ts, true);
         }
-        MetaPolicyOp::RollbackBranch { branch, safety_snap_name, safety_snap_meta, safety_audit, rollback_audit, restore_audit, .. } => {
+        MetaPolicyOp::RollbackBranch { branch, target_snapshot, safety_snap_name, safety_snap_meta, safety_audit, rollback_audit, restore_audit } => {
             bump_audit(view, Some(safety_audit)); bump_audit(view, Some(rollback_audit)); bump_audit(view, restore_audit);
-            view.pre_ckpt_rc_inc = true; view.pre_ckpt_rc_dec = true;
-            let ov = view.branches.get(&branch).and_then(|b| b.overlay_base_snap.clone());
+            let old_ov = view.branches.get(&branch).and_then(|b| b.overlay_base_snap.clone());
+            let old_empty = view.branches.get(&branch).map(|b| b.overlay_base_snap.is_some() && b.own_extents_empty).unwrap_or(false);
             view.snapshots.insert(safety_snap_name, FastSnapView {
-                meta: safety_snap_meta, overlay_base_snap: ov, own_extents_empty: false, metrics: None,
+                meta: safety_snap_meta, overlay_base_snap: old_ov, own_extents_empty: old_empty, metrics: None,
             });
-            if let Some(b) = view.branches.get_mut(&branch) { b.own_has_pre_ckpt = true; }
-            mark_branch_mutated(view, &branch, ts, false);
+            if branch == "main" {
+                view.pre_ckpt_rc_inc = true;
+                if let Some(b) = view.branches.get_mut(&branch) { b.own_has_pre_ckpt = true; }
+                mark_branch_mutated(view, &branch, ts, true);
+            } else {
+                let target_info = view.snapshots.get(&target_snapshot).map(|s| (
+                    s.meta.snapshot_seq,
+                    s.overlay_base_snap.clone(),
+                    s.own_extents_empty,
+                    s.metrics.as_ref().map(overlay_metrics_from_base),
+                ));
+                match target_info {
+                    Some((tseq, None, _, base_m)) => {
+                        if let Some(b) = view.branches.get_mut(&branch) {
+                            b.overlay_base_snap = Some(target_snapshot);
+                            b.own_extents_empty = true;
+                            b.own_has_pre_ckpt = false;
+                            b.metrics = base_m;
+                            b.meta.base_snapshot_seq = tseq;
+                            b.meta.updated_at_ms = ts;
+                            if !b.ancestor_snapshots.contains(&tseq) { b.ancestor_snapshots.push(tseq); }
+                        }
+                    }
+                    Some((tseq, Some(rb), is_empty, _)) if view.snapshots.contains_key(&rb) => {
+                        view.pre_ckpt_rc_inc = true;
+                        view.refcounts_mutated = true;
+                        let base_m = if is_empty {
+                            view.snapshots.get(&rb).and_then(|s| s.metrics.as_ref()).map(overlay_metrics_from_base)
+                        } else {
+                            None
+                        };
+                        if let Some(b) = view.branches.get_mut(&branch) {
+                            b.overlay_base_snap = Some(rb);
+                            b.own_extents_empty = is_empty;
+                            b.own_has_pre_ckpt = !is_empty;
+                            b.metrics = base_m;
+                            b.meta.base_snapshot_seq = tseq;
+                            b.meta.updated_at_ms = ts;
+                            if !b.ancestor_snapshots.contains(&tseq) { b.ancestor_snapshots.push(tseq); }
+                        }
+                    }
+                    _ => {
+                        view.pre_ckpt_rc_inc = true;
+                        if let Some(b) = view.branches.get_mut(&branch) { b.own_has_pre_ckpt = true; }
+                        mark_branch_mutated(view, &branch, ts, true);
+                    }
+                }
+            }
         }
     }
 }
@@ -323,6 +398,9 @@ fn apply_wal_to_ref_view(view: &mut FastRefView, mutation: WalMutation) -> bool 
                     bmut.metrics = Some(m);
                 }
             }
+            if ov_base.is_none() {
+                view.post_ckpt_full_snaps.insert(meta.name.clone());
+            }
             view.snapshots.insert(meta.name.clone(), FastSnapView {
                 meta, overlay_base_snap: ov_base, own_extents_empty: is_empty_ov, metrics,
             });
@@ -351,17 +429,21 @@ fn apply_wal_to_ref_view(view: &mut FastRefView, mutation: WalMutation) -> bool 
                 },
                 None => { view.refcounts_mutated = true; view.pre_ckpt_rc_inc = true; (None, false, true, None) }
             };
+            let ckpt_m = metrics.clone();
             view.branches.insert(meta.name.clone(), FastBranchView {
                 meta, ancestor_snapshots, overlay_base_snap: ov_base, own_extents_empty: ov_empty,
-                own_has_pre_ckpt: has_pre, metrics,
+                own_has_pre_ckpt: has_pre, metrics, ckpt_metrics: ckpt_m,
             });
             true
         }
         WalMutation::DeleteBranch { name, audit } => {
             bump_audit(view, audit);
+            let paired_post_full = view.post_ckpt_full_branches.remove(&name) && !view.pre_ckpt_rc_dec;
             if let Some(old) = view.branches.remove(&name) {
                 if !(old.overlay_base_snap.is_some() && old.own_extents_empty) { view.refcounts_mutated = true; }
-                if !(old.overlay_base_snap.is_some() && !old.own_has_pre_ckpt) { view.pre_ckpt_rc_dec = true; }
+                if !(old.overlay_base_snap.is_some() && !old.own_has_pre_ckpt) && !paired_post_full {
+                    view.pre_ckpt_rc_dec = true;
+                }
             }
             true
         }
@@ -412,7 +494,7 @@ fn apply_wal_to_ref_view(view: &mut FastRefView, mutation: WalMutation) -> bool 
                     view.branches.insert(op.import_name, FastBranchView {
                         meta, ancestor_snapshots: Vec::new(),
                         overlay_base_snap: Some(op.base_snap_name), own_extents_empty: is_empty,
-                        own_has_pre_ckpt: has_pre, metrics: None,
+                        own_has_pre_ckpt: has_pre, metrics: None, ckpt_metrics: None,
                     });
                 }
             } else if let Some(meta) = op.snapshot_meta {
@@ -449,7 +531,7 @@ pub(crate) fn load_fast_ref_view(
             (k, FastBranchView {
                 meta: v.meta, ancestor_snapshots: v.ancestor_snapshots,
                 overlay_base_snap: v.overlay_base_snap, own_extents_empty: own_empty,
-                own_has_pre_ckpt: own_pre, metrics: v.metrics,
+                own_has_pre_ckpt: own_pre, ckpt_metrics: v.metrics.clone(), metrics: v.metrics,
             })
         }).collect(),
         snapshots: tail.snapshots.into_iter().map(|(k, v)| (k, FastSnapView {
@@ -460,6 +542,8 @@ pub(crate) fn load_fast_ref_view(
         init_next_extent_id: init_eid,
         pre_ckpt_rc_inc: false,
         pre_ckpt_rc_dec: false,
+        post_ckpt_full_snaps: ahash::AHashSet::new(),
+        post_ckpt_full_branches: ahash::AHashSet::new(),
     };
     if has_clean_empty_wal {
         return Ok(Some((view, sb.wal_region_offset, 1, sb.commit_seq.saturating_add(1))));

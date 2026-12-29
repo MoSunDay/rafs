@@ -55,19 +55,33 @@ pub fn compute_branch_usage_fast(path: &Path, branch: &str) -> RafsResult<Branch
             });
         }
         if let Some(base_name) = br.overlay_base_snap.as_deref() {
-            if let Some(base_m) = view.snapshots.get(base_name).and_then(|s| s.metrics.as_ref()) {
-                if let Some((meta, _, m)) = crate::fast_quota_inspect::try_fast_dirty_overlay_metrics(
-                    &file, &sb, branch, base_name, base_m,
-                )? {
-                    return Ok(BranchUsage {
-                        branch: branch.to_string(),
-                        logical_bytes: m.logical_bytes,
-                        shared_bytes: m.shared_bytes,
-                        exclusive_cow_bytes: m.exclusive_bytes,
-                        inode_count: m.inode_count,
-                        policy: meta.quota,
-                    });
-                }
+            let res = if let Some(base_m) = view.snapshots.get(base_name).and_then(|s| s.metrics.as_ref()) {
+                crate::fast_quota_inspect::try_fast_dirty_overlay_metrics(&file, &sb, branch, base_name, base_m)?
+            } else {
+                crate::fast_full_snap::try_fast_overlay_on_post_full_snap_metrics(&file, &sb, &view, branch)?
+            };
+            if let Some((meta, _, m)) = res {
+                return Ok(BranchUsage {
+                    branch: branch.to_string(),
+                    logical_bytes: m.logical_bytes,
+                    shared_bytes: m.shared_bytes,
+                    exclusive_cow_bytes: m.exclusive_bytes,
+                    inode_count: m.inode_count,
+                    policy: meta.quota,
+                });
+            }
+        } else if let Some(ckpt_m) = br.ckpt_metrics.as_ref() {
+            if let Some((meta, _, m)) = crate::fast_full_inspect::try_fast_dirty_full_branch_metrics(
+                &file, &sb, branch, ckpt_m,
+            )? {
+                return Ok(BranchUsage {
+                    branch: branch.to_string(),
+                    logical_bytes: m.logical_bytes,
+                    shared_bytes: m.shared_bytes,
+                    exclusive_cow_bytes: m.exclusive_bytes,
+                    inode_count: m.inode_count,
+                    policy: meta.quota,
+                });
             }
         }
     }
@@ -94,20 +108,35 @@ pub fn inspect_branch_fast(path: &Path, name: &str) -> RafsResult<BranchInspect>
             });
         }
         if let Some(base_name) = br.overlay_base_snap.as_deref() {
-            if let Some(base_m) = view.snapshots.get(base_name).and_then(|s| s.metrics.as_ref()) {
-                if let Some((meta, ancestors, m)) = crate::fast_quota_inspect::try_fast_dirty_overlay_metrics(
-                    &file, &sb, name, base_name, base_m,
-                )? {
-                    return Ok(BranchInspect {
-                        meta,
-                        inode_count: m.inode_count,
-                        logical_bytes: m.logical_bytes,
-                        shared_bytes: m.shared_bytes,
-                        exclusive_cow_bytes: m.exclusive_bytes,
-                        unique_extents: m.unique_extents,
-                        ancestor_snapshots: ancestors,
-                    });
-                }
+            let res = if let Some(base_m) = view.snapshots.get(base_name).and_then(|s| s.metrics.as_ref()) {
+                crate::fast_quota_inspect::try_fast_dirty_overlay_metrics(&file, &sb, name, base_name, base_m)?
+            } else {
+                crate::fast_full_snap::try_fast_overlay_on_post_full_snap_metrics(&file, &sb, &view, name)?
+            };
+            if let Some((meta, ancestors, m)) = res {
+                return Ok(BranchInspect {
+                    meta,
+                    inode_count: m.inode_count,
+                    logical_bytes: m.logical_bytes,
+                    shared_bytes: m.shared_bytes,
+                    exclusive_cow_bytes: m.exclusive_bytes,
+                    unique_extents: m.unique_extents,
+                    ancestor_snapshots: ancestors,
+                });
+            }
+        } else if let Some(ckpt_m) = br.ckpt_metrics.as_ref() {
+            if let Some((meta, ancestors, m)) = crate::fast_full_inspect::try_fast_dirty_full_branch_metrics(
+                &file, &sb, name, ckpt_m,
+            )? {
+                return Ok(BranchInspect {
+                    meta,
+                    inode_count: m.inode_count,
+                    logical_bytes: m.logical_bytes,
+                    shared_bytes: m.shared_bytes,
+                    exclusive_cow_bytes: m.exclusive_bytes,
+                    unique_extents: m.unique_extents,
+                    ancestor_snapshots: ancestors,
+                });
             }
         }
     }
@@ -152,7 +181,21 @@ pub fn inspect_snapshot_fast(path: &Path, name: &str) -> RafsResult<SnapshotInsp
                 )? {
                     return Ok(insp);
                 }
+            } else if let Some(insp) = crate::fast_full_snap::try_fast_inspect_post_ckpt_snapshot(
+                &file, &sb, &view, name,
+            )? {
+                return Ok(insp);
             }
+        } else if let Some(ckpt_m) = sn.metrics.as_ref() {
+            if let Some(insp) = crate::fast_clone_reset::try_fast_inspect_dirty_full_snapshot(
+                &file, &sb, name, ckpt_m,
+            )? {
+                return Ok(insp);
+            }
+        } else if let Some(insp) = crate::fast_full_snap::try_fast_inspect_post_ckpt_snapshot(
+            &file, &sb, &view, name,
+        )? {
+            return Ok(insp);
         }
     }
     let (store, state, _) = open_volume_image_readonly(path)?;
@@ -276,6 +319,9 @@ pub fn try_fast_write_file(
     if data.len() > 256 * 1024 {
         return Ok(None);
     }
+    if offset.checked_add(data.len() as u64).map_or(true, |e| e > i64::MAX as u64) {
+        return Err(RafsError::FileTooLarge("write range exceeds i64::MAX".into()));
+    }
     let norm = normalize_path(file_path)?;
     let comps = split_path_components(&norm)?;
     if comps.is_empty() {
@@ -316,6 +362,17 @@ pub fn try_fast_write_file(
             | WalMutation::PunchHole { edge_delta: Some(d), .. } => {
                 track_delta_head(d, &mut next_eid, &mut next_off, &mut dedup_hits, &mut dedup_saved);
             }
+            WalMutation::ImportDirBatch(op) => {
+                if let Some(ref d) = op.storage_delta {
+                    track_delta_head(d, &mut next_eid, &mut next_off, &mut dedup_hits, &mut dedup_saved);
+                }
+            }
+            WalMutation::ImportDelta3(op) => {
+                if let Some(ref d) = op.storage_delta {
+                    track_delta_head(d, &mut next_eid, &mut next_off, &mut dedup_hits, &mut dedup_saved);
+                }
+            }
+            WalMutation::ReflinkRange { .. } => return Ok(None),
             _ => {}
         }
         if !try_replay_wal_tree_only(&mut state, mutation, None)? {

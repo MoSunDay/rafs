@@ -157,16 +157,30 @@ pub fn write_detached_fh(
     payload: &[u8],
     append: bool,
 ) -> Option<usize> {
-    let st_arc = {
+    write_detached_fh_checked(table, fh, offset, payload, append).ok().flatten()
+}
+
+pub fn write_detached_fh_checked(
+    table: &InodeTable,
+    fh: u64,
+    offset: u64,
+    payload: &[u8],
+    append: bool,
+) -> Result<Option<usize>, i32> {
+    let Some(st_arc) = ({
         let g = table.open_fhs[fh_shard(fh)].read();
-        Arc::clone(g.get(&fh)?.detached_data.as_ref()?)
+        g.get(&fh).and_then(|e| e.detached_data.as_ref().map(Arc::clone))
+    }) else {
+        return Ok(None);
     };
     if payload.is_empty() {
-        return Some(0);
+        return Ok(Some(0));
     }
     let mut st = st_arc.write();
     let start = if append { st.size } else { offset };
-    let end = start.checked_add(payload.len() as u64)?;
+    let Some(end) = start.checked_add(payload.len() as u64).filter(|&e| e <= i64::MAX as u64) else {
+        return Err(libc::EFBIG);
+    };
     let blk_sz = BLOCK_SIZE as u64;
     let first_blk = start / blk_sz;
     let last_blk = (end - 1) / blk_sz;
@@ -189,7 +203,7 @@ pub fn write_detached_fh(
         st.size = end;
     }
     st.mtime_ms = now_ms();
-    Some(payload.len())
+    Ok(Some(payload.len()))
 }
 
 pub fn punch_hole_detached_fh(table: &InodeTable, fh: u64, offset: u64, length: u64) -> bool {
@@ -260,7 +274,11 @@ fn apply_detached_setattr(
     if let Some(m) = mode { st.mode = m & 0o7777; }
     if let Some(u) = uid { st.uid = u; }
     if let Some(g) = gid { st.gid = g; }
-    if let Some(mt) = mtime_ms { st.mtime_ms = mt; }
+    if let Some(mt) = mtime_ms {
+        st.mtime_ms = mt;
+    } else if new_size.is_some() {
+        st.mtime_ms = now_ms();
+    }
     DetachedAttr {
         size: st.size,
         mode: st.mode,

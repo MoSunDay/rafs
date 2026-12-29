@@ -1,12 +1,12 @@
 use crate::bin_codec::{RBIN3_FLAG_EXTENTS_SORTED, RBIN3_HEADER_SIZE};
 use crate::branch_accounting::OwnExtentMap;
 use crate::fast_summary_dirty::{
-    apply_own_rc_vec, read_rbin3_tail_with_header, step_exact_dirty_wal, ExactDirtyState,
+    read_rbin3_tail_with_header, step_exact_dirty_wal, ExactDirtyState,
 };
 use crate::retention_gc::RetentionReport;
 use crate::state::{MetaPolicyOp, WalMutation};
 use crate::wal_codec::{decode_wal_mutation, encode_wal_mutation};
-use ahash::AHashMap;
+use ahash::{AHashMap, AHashSet};
 use rafs_core::{
     compute_crc32c, encode_wal_header, now_ms, AuditEvent, AuditOp, HealthState, RafsResult,
     RetentionPolicy, SnapSeq, SnapshotMeta, WalFrameHeader, WAL_HEADER_SIZE,
@@ -54,7 +54,10 @@ fn track_wal_meta_for_retention(
         | WalMutation::ApplyNode { content_seq: cs, audit, .. }
         | WalMutation::RenamePath { content_seq: cs, audit, .. }
         | WalMutation::Hardlink { content_seq: cs, audit, .. }
-        | WalMutation::SetNodeMeta { content_seq: cs, audit, .. } => {
+        | WalMutation::SetNodeMeta { content_seq: cs, audit, .. }
+        | WalMutation::TruncateFile { content_seq: cs, audit, .. }
+        | WalMutation::PunchHole { content_seq: cs, audit, .. }
+        | WalMutation::ReflinkRange { content_seq: cs, audit, .. } => {
             *content_seq = (*content_seq).max(*cs);
             bump_audit(next_audit, audit);
         }
@@ -85,15 +88,49 @@ fn track_wal_meta_for_retention(
                 MetaPolicyOp::DeleteSnapshot { name, .. } => {
                     sn_meta.remove(name);
                 }
+                MetaPolicyOp::PromoteBranch(op) => {
+                    sn_meta.insert(op.safety_snap_name.clone(), op.safety_snap_meta.clone());
+                    *next_audit = (*next_audit)
+                        .max(op.safety_audit.seq.saturating_add(1))
+                        .max(op.promote_audit.seq.saturating_add(1));
+                }
+                MetaPolicyOp::MergeBranch(op) => {
+                    sn_meta.insert(op.safety_snap_name.clone(), op.safety_snap_meta.clone());
+                    *next_audit = (*next_audit)
+                        .max(op.safety_audit.seq.saturating_add(1))
+                        .max(op.merge_audit.seq.saturating_add(1));
+                }
+                MetaPolicyOp::RollbackBranch {
+                    branch,
+                    target_snapshot,
+                    safety_snap_name,
+                    safety_snap_meta,
+                    safety_audit,
+                    rollback_audit,
+                    restore_audit,
+                } => {
+                    sn_meta.insert(safety_snap_name.clone(), safety_snap_meta.clone());
+                    if branch != "main" {
+                        if let Some(tseq) = sn_meta.get(target_snapshot).map(|m| m.snapshot_seq) {
+                            let anc = br_anc.entry(branch.clone()).or_default();
+                            if !anc.contains(&tseq) {
+                                anc.push(tseq);
+                            }
+                        }
+                    }
+                    *next_audit = (*next_audit)
+                        .max(safety_audit.seq.saturating_add(1))
+                        .max(rollback_audit.seq.saturating_add(1));
+                    bump_audit(next_audit, restore_audit);
+                }
                 _ => {}
             }
             bump_audit(next_audit, audit);
         }
-        _ => {}
     }
 }
 
-fn commit_coalesced_retention_wal(
+pub(crate) fn commit_coalesced_retention_wal(
     file: &File,
     sb: &rafs_core::Superblock,
     wal_cursor: u64,
@@ -172,9 +209,16 @@ pub fn try_fast_apply_retention_v2(
         br_ov.insert(k.clone(), (v.overlay_base_snap, v.own_extents.into_iter().collect()));
         br_anc.insert(k, v.ancestor_snapshots);
     }
+    let covering_pre_ckpt_snaps = crate::fast_full_cancel::collect_covering_pre_ckpt_snaps(&tail.snapshots, hdr.extent_count);
     let mut sn_ov: AHashMap<String, (Option<String>, OwnExtentMap)> = AHashMap::new();
+    let mut pre_ckpt_full_snaps: AHashSet<String> = AHashSet::new();
+    let mut pre_ckpt_full_snap_hashes: AHashMap<String, String> = AHashMap::new();
     let mut sn_meta: BTreeMap<String, SnapshotMeta> = BTreeMap::new();
     for (k, v) in tail.snapshots {
+        if v.overlay_base_snap.is_none() {
+            pre_ckpt_full_snaps.insert(k.clone());
+            pre_ckpt_full_snap_hashes.insert(k.clone(), v.meta.root_hash.clone());
+        }
         sn_ov.insert(k.clone(), (v.overlay_base_snap, v.own_extents.into_iter().collect()));
         sn_meta.insert(k, v.meta);
     }
@@ -189,8 +233,19 @@ pub fn try_fast_apply_retention_v2(
         free_index: free_index_from_slots(&tail.free_slots),
         dedup_hits: tail.dedup_hits,
         dedup_saved_bytes: tail.dedup_saved_bytes,
+        init_eid: tail.next_extent_id,
         next_eid: tail.next_extent_id,
-        rc_uncertain_below: 0,
+        rc_inc_uncertain_below: 0,
+        rc_dec_uncertain_below: 0,
+        rc_inc_uncertain_eids: AHashSet::new(),
+        pre_ckpt_full_snaps,
+        pre_ckpt_full_snap_hashes,
+        covering_pre_ckpt_snaps,
+        post_ckpt_full_snaps: AHashMap::new(),
+        post_ckpt_full_branches: AHashSet::new(),
+        full_branch_post_counts: AHashMap::new(),
+        full_branch_post_unknown: AHashSet::new(),
+        pre_ckpt_rc_dec_seen: false,
     };
     let mut next_audit = tail.next_audit_seq;
     let mut content_seq = tail.content_seq;
@@ -204,7 +259,7 @@ pub fn try_fast_apply_retention_v2(
             return Ok(None);
         };
         if !step_exact_dirty_wal(&mut st, &mut br_ov, &mut sn_ov, &mutation)? {
-            return Ok(None);
+            return crate::fast_retention_tree::try_fast_apply_retention_tree_dirty(&file, &sb, policy, now_override_ms);
         }
         track_wal_meta_for_retention(
             &mutation, &mut sn_meta, &mut br_anc, &mut next_audit, &mut content_seq,
@@ -268,15 +323,9 @@ pub fn try_fast_apply_retention_v2(
     let pre_live_extents = st.live_extents;
     let pre_live_bytes = st.live_extent_bytes;
     for meta in &to_delete {
-        let has_dep = br_ov.values().any(|(b, _)| b.as_deref() == Some(meta.name.as_str()))
-            || sn_ov.values().any(|(b, _)| b.as_deref() == Some(meta.name.as_str()));
-        if has_dep {
-            return Ok(None);
-        }
-        let Some((Some(_), own)) = sn_ov.remove(&meta.name) else {
-            return Ok(None);
-        };
-        if !apply_own_rc_vec(&mut st, &own, -1)? {
+        if !crate::fast_full_cancel::try_cancel_delete_full_snap_dirty(
+            &mut st, &br_ov, &mut sn_ov, &meta.name,
+        )? {
             return Ok(None);
         }
     }

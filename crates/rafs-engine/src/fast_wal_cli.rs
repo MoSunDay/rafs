@@ -27,7 +27,7 @@ fn resolve_inherited_overlay(tail: &FastWalTail, snap_name: &str) -> (Option<Str
         Some((_, None)) => (Some(snap_name.to_string()), true),
         Some((_, Some(root_base))) => {
             if tail.snapshots.contains_key(root_base) {
-                (Some(root_base.clone()), false)
+                (Some(root_base.clone()), tail.empty_overlay_snaps.contains(snap_name))
             } else {
                 (None, false)
             }
@@ -230,7 +230,7 @@ pub(crate) fn load_fast_wal_ctx(path: &Path) -> RafsResult<Option<FastWalCtx>> {
                         }
                         tail.snapshots.insert(safety_snap_name, (safety_snap_meta, br_ov));
                         let target_info = tail.snapshots.get(&target_snapshot).map(|(m, _)| (m.snapshot_seq, m.root_hash.clone()));
-                        let (resolved_ov, _) = resolve_inherited_overlay(&tail, &target_snapshot);
+                        let (resolved_ov, ov_empty) = resolve_inherited_overlay(&tail, &target_snapshot);
                         if let Some((tseq, thash)) = target_info {
                             if let Some(b) = tail.branches.get_mut(&branch) {
                                 b.root_hash = Some(thash);
@@ -244,7 +244,7 @@ pub(crate) fn load_fast_wal_ctx(path: &Path) -> RafsResult<Option<FastWalCtx>> {
                                         b.ancestor_snapshots.push(tseq);
                                     }
                                     b.overlay_base_snap = resolved_ov;
-                                    b.own_extents_empty = false;
+                                    b.own_extents_empty = ov_empty;
                                 }
                             }
                         }

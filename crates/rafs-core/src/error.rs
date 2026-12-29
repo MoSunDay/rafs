@@ -15,6 +15,7 @@ pub enum RafsError {
     GuardrailDenied { path: String, rule_id: String },
     QuotaExceeded { branch: String, limit: u64, requested: u64 },
     NoSpace(String),
+    FileTooLarge(String),
     Busy(String),
     Pinned(String),
     Conflict(String),
@@ -43,6 +44,7 @@ impl fmt::Display for RafsError {
                 "branch '{branch}' quota exceeded (limit={limit}, requested={requested})"
             ),
             RafsError::NoSpace(m) => write!(f, "no space left: {m}"),
+            RafsError::FileTooLarge(m) => write!(f, "file too large: {m}"),
             RafsError::Busy(m) => write!(f, "resource busy: {m}"),
             RafsError::Pinned(m) => write!(f, "protected by pin: {m}"),
             RafsError::Conflict(m) => write!(f, "merge conflict: {m}"),
@@ -81,6 +83,7 @@ pub fn error_to_errno(err: &RafsError) -> i32 {
         RafsError::GuardrailDenied { .. } => libc::EROFS,
         RafsError::QuotaExceeded { .. } => libc::EDQUOT,
         RafsError::NoSpace(_) => libc::ENOSPC,
+        RafsError::FileTooLarge(_) => libc::EFBIG,
         RafsError::Busy(_) | RafsError::Pinned(_) => libc::EBUSY,
         RafsError::Conflict(_) => libc::EAGAIN,
         RafsError::Corruption(_) | RafsError::WalFence(_) | RafsError::Io(_) => libc::EIO,

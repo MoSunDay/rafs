@@ -15,7 +15,7 @@ use rafs_core::{
 };
 use rafs_storage::{
     append_wal_record, create_container, recover_storage,
-    recover_storage_readonly, seal_recovered_tail, write_checkpoint_blob, RecoveryReport,
+    recover_storage_readonly, seal_recovered_tail, write_checkpoint_blob_with, RecoveryReport,
     StorageDeltaRecord, StorageState,
 };
 use serde::{Deserialize, Serialize};
@@ -309,8 +309,7 @@ pub fn persist_full_checkpoint(store: &mut StorageState, state: &VolumeState) ->
     store.dirty_extents.clear();
     store.removed_extents.clear();
     store.free_slots_dirty = false;
-    let bytes = encode_volume_rbin3(store, state)?;
-    write_checkpoint_blob(store, &bytes, true)
+    write_checkpoint_blob_with(store, |s| encode_volume_rbin3(s, state), true)
 }
 
 pub fn append_wal_mutation(store: &mut StorageState, state: &VolumeState, mutation: &WalMutation) -> RafsResult<()> {

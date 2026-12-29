@@ -1,7 +1,7 @@
 use crate::bin_codec::{Rbin3Header, RBIN3_FLAG_EXTENTS_SORTED, RBIN3_HEADER_SIZE};
 use crate::dedup_index_disk::{
-    bsearch_extent_record_on_disk, lookup_dedup_sha256_on_disk, replay_wal_for_fast_write_opts,
-    resolve_live_extent, FastWriteWalReplay,
+    bsearch_extent_record_on_disk, lookup_dedup_sha256_on_disk, probe_live_extent_for_dedup,
+    replay_wal_for_fast_write_opts, DedupProbe, FastWriteWalReplay,
 };
 use crate::ref_metrics::BinRefMetrics;
 use crate::state::VolumeState;
@@ -12,13 +12,12 @@ use rafs_core::{
     compute_sha256, hash_to_hex, BranchMeta, ExtentId, RafsError, RafsResult, SnapSeq, Superblock,
     BLOCK_SIZE,
 };
-use rafs_storage::ExtentRecord;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::sync::Arc;
 
 pub(crate) const MAX_FAST_OWN_EXTENTS: usize = 256;
-const MAX_FAST_DIFF_EXTENTS: usize = 256;
+pub(crate) const MAX_FAST_DIFF_EXTENTS: usize = 256;
 pub(crate) fn resolve_live_refcount_bound(
     file: &File,
     sb: &Superblock,
@@ -67,7 +66,7 @@ pub(crate) fn check_rc_equals(
     }
 }
 
-fn resolve_extent_len(
+pub(crate) fn resolve_extent_len(
     file: &File,
     sb: &Superblock,
     hdr: &Rbin3Header,
@@ -87,6 +86,10 @@ pub(crate) fn check_fast_overlay_exclusive_quota(
     hdr: &Rbin3Header,
     state: &VolumeState,
     wal: &FastWriteWalReplay,
+    buf: &[u8],
+    blk_slices: &BlkSliceMap,
+    init_eid: ExtentId,
+    ckpt_br_root: Option<&Arc<FsNode>>,
     branch: &str,
     old_blocks: &BTreeMap<u64, BlockRef>,
     offset: u64,
@@ -96,28 +99,13 @@ pub(crate) fn check_fast_overlay_exclusive_quota(
     let Some(limit) = br.meta.quota.max_exclusive_bytes else {
         return Ok(Some(()));
     };
-    if br.overlay_base_snap.is_none()
-        || wal.uncertain_own_branches.contains(branch)
-        || br.own_extents.len() > MAX_FAST_OWN_EXTENTS
-        || (hdr.flags & RBIN3_FLAG_EXTENTS_SORTED) == 0
-    {
+    let Some(cur_excl) = crate::fast_quota_full::compute_fast_branch_exclusive_bytes(
+        file, sb, hdr, state, wal, buf, blk_slices, init_eid, ckpt_br_root, branch,
+    )? else {
         return Ok(None);
-    }
-    let mut cur_excl = 0u64;
-    for (&eid, &own_cnt) in &br.own_extents {
-        if own_cnt == 0 {
-            continue;
-        }
-        let Some((is_excl, plen)) = check_rc_equals(file, sb, hdr, eid, own_cnt, wal)? else {
-            return Ok(None);
-        };
-        if is_excl {
-            cur_excl = cur_excl.saturating_add(plen as u64);
-        }
-    }
+    };
     let mut add_bytes = 0u64;
     let mut pos = 0usize;
-    let empty_local: AHashMap<ExtentId, Option<ExtentRecord>> = AHashMap::new();
     while pos < data.len() {
         let cur_off = offset + pos as u64;
         let blk_idx = cur_off / BLOCK_SIZE as u64;
@@ -138,15 +126,14 @@ pub(crate) fn check_fast_overlay_exclusive_quota(
             };
             let mut hit = false;
             if let Some(eid) = cand {
-                if let Some(rec) =
-                    resolve_live_extent(file, sb, hdr, eid, &empty_local, &wal.wal_extents)?
-                {
-                    if rec.refcount > 0
-                        && rec.sha256_hex == sha_hex
-                        && rec.payload_len == slice.len() as u32
+                match probe_live_extent_for_dedup(file, sb, hdr, eid, wal)? {
+                    DedupProbe::Live(rec)
+                        if rec.sha256_hex == sha_hex && rec.payload_len == slice.len() as u32 =>
                     {
                         hit = true;
                     }
+                    DedupProbe::Uncertain => return Ok(None),
+                    _ => {}
                 }
             }
             if hit {
@@ -181,28 +168,30 @@ pub(crate) fn check_fast_overlay_exclusive_quota(
     Ok(Some(()))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_subtree_diff(
-    node: &Arc<FsNode>,
-    sign: i64,
-    buf: &[u8],
-    blk_slices: &BlkSliceMap,
-    inode_delta: &mut i64,
+    node: &Arc<FsNode>, sign: i64, buf: &[u8], blk_slices: &BlkSliceMap,
+    init_eid: ExtentId, base_covers_all_pre: bool,
+    inode_delta: &mut i64, extra_blocks: &mut i64, extra_logical: &mut i64,
     ext_map: &mut AHashMap<ExtentId, u64>,
 ) -> RafsResult<bool> {
     *inode_delta += sign;
     match &node.kind {
         NodeKind::File { .. } => {
+            if crate::fast_clone_large::try_collect_added_large_clone_diff(
+                node, sign, buf, blk_slices, init_eid, base_covers_all_pre, extra_blocks, extra_logical, ext_map,
+            )? {
+                return Ok(true);
+            }
             let blks = resolve_node_blocks(node, buf, blk_slices)?;
             for bref in blks.values() {
                 *ext_map.entry(bref.extent_id).or_insert(0) += 1;
-                if ext_map.len() > MAX_FAST_DIFF_EXTENTS {
-                    return Ok(false);
-                }
+                if ext_map.len() > MAX_FAST_DIFF_EXTENTS { return Ok(false); }
             }
         }
         NodeKind::Dir { entries } => {
             for child in entries.values() {
-                if !collect_subtree_diff(child, sign, buf, blk_slices, inode_delta, ext_map)? {
+                if !collect_subtree_diff(child, sign, buf, blk_slices, init_eid, base_covers_all_pre, inode_delta, extra_blocks, extra_logical, ext_map)? {
                     return Ok(false);
                 }
             }
@@ -212,46 +201,45 @@ fn collect_subtree_diff(
     Ok(true)
 }
 
-fn diff_overlay_nodes(
-    base: &Arc<FsNode>,
-    cur: &Arc<FsNode>,
-    buf: &[u8],
-    blk_slices: &BlkSliceMap,
-    inode_delta: &mut i64,
-    added: &mut AHashMap<ExtentId, u64>,
-    removed: &mut AHashMap<ExtentId, u64>,
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn diff_overlay_nodes_ex(
+    base: &Arc<FsNode>, cur: &Arc<FsNode>, buf: &[u8], blk_slices: &BlkSliceMap,
+    init_eid: ExtentId, base_covers_all_pre: bool,
+    inode_delta: &mut i64, extra_blocks: &mut i64, extra_logical: &mut i64,
+    added: &mut AHashMap<ExtentId, u64>, removed: &mut AHashMap<ExtentId, u64>,
 ) -> RafsResult<bool> {
-    if Arc::ptr_eq(base, cur) {
-        return Ok(true);
-    }
+    if Arc::ptr_eq(base, cur) { return Ok(true); }
     if let (NodeKind::Dir { entries: be }, NodeKind::Dir { entries: ce }) = (&base.kind, &cur.kind) {
         for (name, bchild) in be {
             match ce.get(name) {
-                Some(cchild) => {
-                    if !diff_overlay_nodes(bchild, cchild, buf, blk_slices, inode_delta, added, removed)? {
-                        return Ok(false);
-                    }
-                }
-                None => {
-                    if !collect_subtree_diff(bchild, -1, buf, blk_slices, inode_delta, removed)? {
-                        return Ok(false);
-                    }
-                }
+                Some(cchild) => if !diff_overlay_nodes_ex(bchild, cchild, buf, blk_slices, init_eid, base_covers_all_pre, inode_delta, extra_blocks, extra_logical, added, removed)? { return Ok(false); },
+                None => if !collect_subtree_diff(bchild, -1, buf, blk_slices, init_eid, false, inode_delta, extra_blocks, extra_logical, removed)? { return Ok(false); },
             }
         }
         for (name, cchild) in ce {
             if !be.contains_key(name)
-                && !collect_subtree_diff(cchild, 1, buf, blk_slices, inode_delta, added)?
+                && !collect_subtree_diff(cchild, 1, buf, blk_slices, init_eid, base_covers_all_pre, inode_delta, extra_blocks, extra_logical, added)?
             {
                 return Ok(false);
             }
         }
         return Ok(true);
     }
-    if !collect_subtree_diff(base, -1, buf, blk_slices, inode_delta, removed)? {
+    if let Some(ok) = crate::fast_large_delta::try_diff_large_file_pair(base, cur, buf, blk_slices, added, removed)? {
+        return Ok(ok);
+    }
+    if !collect_subtree_diff(base, -1, buf, blk_slices, init_eid, false, inode_delta, extra_blocks, extra_logical, removed)? {
         return Ok(false);
     }
-    collect_subtree_diff(cur, 1, buf, blk_slices, inode_delta, added)
+    collect_subtree_diff(cur, 1, buf, blk_slices, init_eid, base_covers_all_pre, inode_delta, extra_blocks, extra_logical, added)
+}
+
+pub(crate) fn diff_overlay_nodes(
+    base: &Arc<FsNode>, cur: &Arc<FsNode>, buf: &[u8], blk_slices: &BlkSliceMap,
+    inode_delta: &mut i64, added: &mut AHashMap<ExtentId, u64>, removed: &mut AHashMap<ExtentId, u64>,
+) -> RafsResult<bool> {
+    let (mut eb, mut el) = (0i64, 0i64);
+    diff_overlay_nodes_ex(base, cur, buf, blk_slices, 0, false, inode_delta, &mut eb, &mut el, added, removed)
 }
 
 pub(crate) fn try_fast_dirty_overlay_metrics(
@@ -315,17 +303,21 @@ pub(crate) fn compute_dirty_overlay_metrics_for_tree(
         };
         if is_excl { exclusive_bytes = exclusive_bytes.saturating_add(plen as u64); }
     }
-    let mut inode_delta = 0i64;
+    let (mut inode_delta, mut extra_blocks, mut extra_logical) = (0i64, 0i64, 0i64);
     let mut added: AHashMap<ExtentId, u64> = AHashMap::new();
     let mut removed: AHashMap<ExtentId, u64> = AHashMap::new();
-    if !diff_overlay_nodes(base_root, target_root, buf, blk_slices, &mut inode_delta, &mut added, &mut removed)? {
+    let base_covers = base_m.unique_extents == hdr.extent_count as usize;
+    if !diff_overlay_nodes_ex(
+        base_root, target_root, buf, blk_slices, init_eid, base_covers,
+        &mut inode_delta, &mut extra_blocks, &mut extra_logical, &mut added, &mut removed,
+    )? {
         return Ok(None);
     }
     let mut all_eids: AHashSet<ExtentId> = AHashSet::with_capacity(added.len() + removed.len());
     all_eids.extend(added.keys().copied());
     all_eids.extend(removed.keys().copied());
     if all_eids.len() > MAX_FAST_DIFF_EXTENTS { return Ok(None); }
-    let (mut file_blocks_delta, mut logical_delta, mut uniq_ext_delta, mut uniq_bytes_delta) = (0i64, 0i64, 0i64, 0i64);
+    let (mut file_blocks_delta, mut logical_delta, mut uniq_ext_delta, mut uniq_bytes_delta) = (extra_blocks, extra_logical, 0i64, 0i64);
     for eid in all_eids {
         let add_c = added.get(&eid).copied().unwrap_or(0);
         let rem_c = removed.get(&eid).copied().unwrap_or(0);

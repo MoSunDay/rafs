@@ -52,7 +52,7 @@ pub(crate) fn read_node_range(
     len: usize,
 ) -> RafsResult<Vec<u8>> {
     let NodeKind::File { size, blocks, .. } = &node.kind else {
-        return Err(RafsError::IsADirectory("node is not a regular file".into()));
+        return Err(crate::fast_bugfix_r18::non_file_kind_err(&node.kind, "node"));
     };
     if offset >= *size || len == 0 {
         return Ok(Vec::new());
@@ -162,7 +162,7 @@ pub fn read_file_range(
 pub fn read_file_all(tree: &FsTree, store: &StorageState, path: &str) -> RafsResult<Vec<u8>> {
     let node = lookup_node(tree, path)?;
     let NodeKind::File { size, .. } = &node.kind else {
-        return Err(RafsError::IsADirectory(format!("'{path}' is not a regular file")));
+        return Err(crate::fast_bugfix_r18::non_file_kind_err(&node.kind, path));
     };
     read_file_range(tree, store, path, 0, *size as usize)
 }
@@ -170,7 +170,7 @@ pub fn read_file_all(tree: &FsTree, store: &StorageState, path: &str) -> RafsRes
 pub fn read_file_all_verified(tree: &FsTree, store: &StorageState, path: &str) -> RafsResult<Vec<u8>> {
     let node = lookup_node(tree, path)?;
     let NodeKind::File { size, blocks, .. } = &node.kind else {
-        return Err(RafsError::IsADirectory(format!("'{path}' is not a regular file")));
+        return Err(crate::fast_bugfix_r18::non_file_kind_err(&node.kind, path));
     };
     let mut out = vec![0u8; *size as usize];
     for (&blk_idx, bref) in blocks {
@@ -407,6 +407,9 @@ pub fn write_file_cow_in_place(
         return Err(RafsError::IsADirectory("cannot write to root '/'".into()));
     }
     validate_parent_dir_exists(&tree.root, &comps)?;
+    if offset.checked_add(data.len() as u64).map_or(true, |e| e > i64::MAX as u64) {
+        return Err(RafsError::FileTooLarge("write range exceeds i64::MAX".into()));
+    }
 
     // Phase 1: read-only lookup & extent writes (ZERO tree mutation; clean rollback on any error).
     let (is_new, existing_for_rmw) = match lookup_node_ref(&tree.root, &comps) {

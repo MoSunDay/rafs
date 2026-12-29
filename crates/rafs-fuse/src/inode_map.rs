@@ -2,7 +2,7 @@ pub use crate::detached_fh::{
     alloc_detached_reopen_fh, detached_fh_len, get_detached_node_attr, get_detached_node_xattr, has_open_fh_for_path,
     is_detached_fh, list_detached_node_xattr, punch_hole_detached_fh, read_detached_fh,
     remove_detached_node_xattr, set_detached_node_xattr, setattr_detached_fh,
-    setattr_detached_node, write_detached_fh,
+    setattr_detached_node, write_detached_fh, write_detached_fh_checked,
 };
 use crate::detached_fh::attach_detached_to_open_fhs;
 use ahash::AHashMap;
